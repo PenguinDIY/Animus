@@ -159,28 +159,43 @@ const kernel = createKernel({
 
 ## 睡眠
 
-面板左下角的 **「让它睡一觉」**，或调用 `POST /api/sleep`。睡眠会做两件事：整理长期记忆，并把能量回满。
+面板左下角的 **「让它睡一觉」**，或调用 `POST /api/sleep`。睡眠会**只保留最近的 10 条记忆**，把更早的记忆整理成一份 Markdown 记忆文件，然后把能量回满。
 
-![睡眠后整理出的核心记忆](docs/sleep.png)
+![睡眠后的活跃记忆与留存率](docs/sleep.png)
 
 一次睡眠的流程：
 
-1. 取出最多 40 条**尚未整固**的普通记忆（`consolidatedAt` 为空）。
-2. 调用当前模型，把重复、琐碎的片段合并成 1–5 条**核心记忆**，并写一句睡眠笔记。
-3. 核心记忆以 `kind: "core"` 存入长期记忆，并记录来源记忆的 id；原记忆标记为已整固，下次睡眠不会重复处理。
-4. 能量恢复到 `1.0`，情绪回到「平静」，`sleeps +1`，记录 `lastSleepAt` 与 `lastSleepNote`。
+1. 按时间排序，最近 **10 条**记忆留在活跃记忆库。
+2. 更早的记忆交给当前模型整理成一篇按主题组织的 Markdown 文档（失败时用摘要列表回退）。
+3. 写入 `data/memory/sleep-<时间戳>.md`，包含整理正文和**遗忘曲线表**（每条记忆的时间与留存率）。
+4. 成功写入文件后，这些早期记忆从活跃库移除，只留下 10 条；保留的记忆做一次睡眠强化（稳定性 ×1.35）。
+5. 能量恢复到 `1.0`，情绪回到「平静」，`sleeps +1`，记录 `lastSleepAt` 与 `lastSleepNote`。
 
-如果模型不可用或返回的 JSON 无法解析，**能量仍然会恢复**，但不会标记原记忆，并返回 `warning`；下次睡眠会重试。没有待整理记忆时，只恢复能量。
+### 遗忘曲线
+
+每条记忆有稳定性 `strength`（天）。留存率：
+
+```
+R = e^(−Δt / strength)
+```
+
+- 新记忆 `R = 1`；时间越久越低。
+- 被对话召回时，`strength ×1.8`、`lastAccessAt` 刷新（间隔重复）。
+- 睡眠整固时，在库记忆 `strength ×1.35`，但不会重置访问时间。
+- 召回排序：关键词重合 ×0.6 + 留存率 ×0.3 + 显著度 ×0.1。
+- `GET /api/state` 与 `/api/memories` 返回 `retention`，面板在每条记忆下方显示「留存 xx%」。
 
 ```js
 const result = await kernel.sleep();
-result.processed; // 参与整理的记忆数
-result.core;      // 新生成的核心记忆
-result.state;     // energy=1, sleeps+1
-result.warning;   // 整理失败时的提示
+result.retained;    // 保留的活跃记忆数（最多 10）
+result.archived;    // 写入记忆文件的条数
+result.archiveFile; // memory/sleep-20261214-001500.md
+result.note;        // 睡眠笔记
+result.state;       // energy=1, sleeps+1
+result.warning;     // 模型整理或写文件失败时的提示
 ```
 
-终端里可以用 `/sleep`。
+记忆文件可以直接在面板点「查看最近记忆文件」，或 `GET /api/archive?name=...` 读取。终端里用 `/sleep`。
 
 ## 还原
 
@@ -197,6 +212,7 @@ curl -X POST http://127.0.0.1:7788/api/restore \
 会删除：
 
 - 全部长期记忆，包括睡眠整理出的核心记忆
+- `data/memory/` 下的全部记忆文件
 - 全部会话与对话历史
 - 内在状态：轮数、好奇/能量/温度、情绪、睡眠次数与笔记，并重新记录诞生时间
 
@@ -279,7 +295,8 @@ Animus/
 │  │  ├─ protocols.js         # OpenAI Completions / Responses、Anthropic、Gemini 适配器
 │  │  ├─ persona-store.js     # 人格档案持久化
 │  │  ├─ persona.js           # 默认人格与系统提示词构建
-│  │  ├─ sleep.js             # 睡眠期记忆整固
+│  │  ├─ sleep.js             # 睡眠记忆文档整理
+│  │  ├─ archive.js           # 记忆文件读写
 │  │  ├─ reflection.js        # 单轮记忆压缩
 │  │  └─ options.js           # 配置默认值与解析
 │  ├─ api/server.js           # HTTP + SSE 适配层
@@ -290,7 +307,7 @@ Animus/
 ├─ scripts/                   # cli / verify / check-secrets
 ├─ types/                     # 公共 TypeScript 声明
 ├─ tests/                     # node:test
-├─ data/                      # 运行时记忆、会话、厂商配置（git 忽略）
+├─ data/                      # 运行时记忆、会话、厂商配置与记忆文件（git 忽略）
 └─ .env.example
 ```
 
@@ -309,8 +326,10 @@ Animus/
 | `GET` | `/api/persona` | 读取人格档案 |
 | `PUT` | `/api/persona` | 保存人格档案 |
 | `POST` | `/api/persona/reset` | 恢复默认人格 |
-| `POST` | `/api/sleep` | 整理记忆并恢复能量 |
-| `POST` | `/api/restore` | 还原：清空记忆、会话与状态（`confirm: "CLEAR"`） |
+| `POST` | `/api/sleep` | 保留最近 10 条记忆，早期记忆写入记忆文件并恢复能量 |
+| `GET` | `/api/archives` | 记忆文件列表 |
+| `GET` | `/api/archive?name=` | 读取单个 Markdown 记忆文件 |
+| `POST` | `/api/restore` | 还原：清空记忆、记忆文件、会话与状态（`confirm: "CLEAR"`） |
 | `GET` | `/api/state` | 内在状态 + 最近记忆 |
 | `GET` | `/api/memories?q=&limit=` | 记忆检索 |
 | `GET` | `/api/sessions` | 会话列表 |
@@ -329,7 +348,7 @@ curl -N -X POST http://127.0.0.1:7788/api/chat \
 ## 开发与测试
 
 ```bash
-npm test              # 38 项：内核、人格、睡眠、还原、厂商、协议、端到端 SSE
+npm test              # 40 项：内核、人格、睡眠与遗忘曲线、还原、厂商、协议、端到端 SSE
 npm run dev           # 修改后自动重启
 npm run chat          # 终端对话
 npm run example       # 直接用内核，不经 HTTP

@@ -25,6 +25,7 @@ const els = {
   refreshMemory: $('#refresh-memory'),
   sleep: $('#sleep'),
   sleepHint: $('#sleep-hint'),
+  archiveLink: $('#archive-link'),
   reset: $('#reset'),
   restore: $('#restore'),
   restoreModal: $('#restore-modal'),
@@ -234,10 +235,11 @@ function renderMemories(episodes, total) {
     return;
   }
   els.memories.innerHTML = episodes
-    .map(
-      (m) =>
-        `<li>${m.kind === 'core' ? '<em class="core-tag">核心</em>' : ''}${escapeHtml(m.summary)}<time>${formatTime(m.ts)}</time></li>`,
-    )
+    .map((m) => {
+      const retention =
+        typeof m.retention === 'number' ? ` · 留存 ${Math.round(m.retention * 100)}%` : '';
+      return `<li>${m.kind === 'core' ? '<em class="core-tag">核心</em>' : ''}${escapeHtml(m.summary)}<time>${formatTime(m.ts)}${retention}</time></li>`;
+    })
     .join('');
 }
 
@@ -1117,10 +1119,14 @@ async function putToSleep() {
     els.memoryCount.textContent = String(data.memoryCount ?? 0);
     await refreshMemories();
     const seconds = (data.durationMs / 1000).toFixed(1);
-    if (data.processed === 0) {
-      els.sleepHint.textContent = `没有待整理记忆 · 能量已恢复 · ${seconds}s`;
-    } else {
-      els.sleepHint.textContent = `${data.processed} 条记忆 → ${data.core.length} 条核心 · ${seconds}s`;
+    const parts = [`保留 ${data.retained ?? data.memoryCount} 条记忆`];
+    if (data.archived) parts.push(`归档 ${data.archived} 条`);
+    els.sleepHint.textContent = `${parts.join(' · ')} · ${seconds}s`;
+
+    if (data.archiveFile && data.archiveName) {
+      els.archiveLink.href = `/api/archive?name=${encodeURIComponent(data.archiveName)}`;
+      els.archiveLink.title = `data/${data.archiveFile}`;
+      els.archiveLink.hidden = false;
     }
     if (data.warning) {
       setStatus('error', '部分完成');
@@ -1135,6 +1141,21 @@ async function putToSleep() {
   } finally {
     sleeping = false;
     els.sleep.disabled = false;
+  }
+}
+
+async function loadArchiveLink() {
+  try {
+    const res = await fetch('/api/archives');
+    if (!res.ok) return;
+    const data = await res.json();
+    const latest = data.files?.[0];
+    if (!latest) return;
+    els.archiveLink.href = `/api/archive?name=${encodeURIComponent(latest.name)}`;
+    els.archiveLink.title = `memory/${latest.name}`;
+    els.archiveLink.hidden = false;
+  } catch {
+    /* ignore */
   }
 }
 
@@ -1429,6 +1450,7 @@ async function boot() {
   }
   await loadProviders();
   await restoreSession();
+  await loadArchiveLink();
   updateScrollControls();
   els.input.focus();
 }

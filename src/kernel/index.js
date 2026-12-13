@@ -12,6 +12,8 @@ export {
 } from './providers.js';
 export { buildSystemPrompt, DEFAULT_PERSONA } from './persona.js';
 export { PersonaStore, PersonaError, normalizePersona } from './persona-store.js';
-export { consolidateMemories, parseSleepOutput } from './sleep.js';
+export { summarizeMemoriesForArchive, fallbackArchiveBody } from './sleep.js';
+export { writeSleepArchive, listArchives, readArchive, clearArchives, memoryDir } from './archive.js';
+export { retentionOf } from './memory.js';
 export { createProtocolClient, OpenAIResponsesClient, AnthropicClient, GeminiClient } from './protocols.js';
 export { resolveOptions, DEFAULT_OPTIONS, DEFAULT_IDENTITY, KERNEL_VERSION } from './options.js';

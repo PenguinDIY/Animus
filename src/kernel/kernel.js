@@ -6,7 +6,8 @@ import { ProviderStore } from './providers.js';
 import { PersonaStore } from './persona-store.js';
 import { buildSystemPrompt } from './persona.js';
 import { summarizeExchange } from './reflection.js';
-import { consolidateMemories } from './sleep.js';
+import { summarizeMemoriesForArchive, fallbackArchiveBody } from './sleep.js';
+import { writeSleepArchive, clearArchives } from './archive.js';
 import { resolveOptions } from './options.js';
 
 export class KernelError extends Error {
@@ -200,6 +201,8 @@ export class AnimusKernel {
     const client = this._clientFor(target.provider, target.model.id, target.reasoningEffort);
     const session = this.sessions.ensure(sessionId ? String(sessionId) : undefined);
     const recalled = this.memory.recall(userText);
+    // 被回忆的记忆得到强化，留存曲线变平（间隔重复）
+    this.memory.rehearse(recalled.map((memory) => memory.id));
     const messages = this._buildMessages({ session, userText, recalled });
     this.sessions.append(session, 'user', userText);
 
@@ -317,8 +320,8 @@ export class AnimusKernel {
   }
 
   /**
-   * 睡一觉：调用模型把未整固的记忆压缩成核心记忆，然后恢复能量。
-   * 模型不可用或整理失败时，仍然恢复能量，并返回 warning 供上层提示。
+   * 睡一觉：只保留最近的 10 条记忆，把更早的记忆整理成一份 Markdown 记忆文件，
+   * 然后恢复能量。模型不可用时用摘要列表生成文件，并返回 warning。
    */
   async sleep() {
     this._assertOpen();
@@ -327,58 +330,78 @@ export class AnimusKernel {
     const started = this.options.clock();
 
     try {
-      const pending = this.memory.unconsolidated(40);
-      const existingCore = this.memory.all().filter((memory) => memory.kind === 'core').slice(-6);
-      let core = [];
+      const now = this.options.clock();
+      const ordered = this.memory.newestFirst();
+      const keep = ordered.slice(0, 10);
+      const older = ordered.slice(10);
+
       let note = '';
       let warning = null;
+      let archive = null;
 
-      if (pending.length) {
+      if (older.length) {
+        let body = null;
         const client = this.llm;
-        if (!client) {
-          warning = '尚未配置模型，只恢复了能量，记忆留到下次整理';
-        } else {
+        if (client) {
           try {
-            const consolidated = await consolidateMemories({
+            body = await summarizeMemoriesForArchive({
               llm: client,
               name: this.identity.name,
-              pending,
-              existingCore,
+              memories: older,
             });
-            note = consolidated.note;
-            const now = this.options.clock();
-            core = consolidated.core.map((item) =>
-              this.memory.add({
-                summary: item.summary,
-                keywords: item.keywords,
-                salience: item.salience,
-                ts: now,
-                kind: 'core',
-                consolidatedAt: now,
-                sourceIds: pending.map((memory) => memory.id),
-              }),
-            );
-            this.memory.markConsolidated(
-              pending.map((memory) => memory.id),
-              now,
-            );
+            note = '较早的记忆已整理成记忆文件。';
           } catch (err) {
-            warning = `记忆整理失败：${err.message}`;
-            this.options.logger?.error?.('[animus:sleep] 记忆整理失败:', err.message);
+            warning = `模型整理失败，已用摘要生成记忆文件：${err.message}`;
+            this.options.logger?.error?.('[animus:sleep] 记忆文件整理失败:', err.message);
           }
+        } else {
+          warning = '尚未配置模型，记忆文件由摘要列表生成';
+        }
+        if (!body) body = fallbackArchiveBody(older);
+
+        try {
+          archive = writeSleepArchive({
+            dir: this.options.dataDir,
+            at: now,
+            memories: older,
+            retainedCount: keep.length,
+            body,
+            note,
+          });
+        } catch (err) {
+          warning = `记忆文件写入失败，较早记忆已保留：${err.message}`;
+          this.options.logger?.error?.('[animus:sleep] 记忆文件写入失败:', err.message);
+        }
+
+        // 只有成功写入文件后才从活跃记忆中移除，避免丢失
+        if (archive) {
+          this.memory.removeMany(older.map((memory) => memory.id));
+          this.memory.flush();
         }
       }
 
+      const keptIds = this.memory.newestFirst().slice(0, 10).map((memory) => memory.id);
+      this.memory.strengthen(keptIds);
+
       const state = this.state.rest({ note });
+      const memories = this.memory.recent(10).map((memory) => ({
+        summary: memory.summary,
+        ts: memory.ts,
+        retention: memory.retention,
+      }));
+
       return {
         ok: true,
         sleptAt: state.lastSleepAt,
         durationMs: this.options.clock() - started,
-        processed: pending.length,
-        core,
+        retained: memories.length,
+        archived: archive ? older.length : 0,
+        archiveFile: archive?.relative || null,
+        archiveName: archive?.name || null,
         note,
         state,
         memoryCount: this.memory.size,
+        memories,
         warning,
       };
     } finally {
@@ -395,11 +418,12 @@ export class AnimusKernel {
     if (this._sleeping) throw new KernelError('正在睡觉，无法还原', 409);
     const memories = this.memory.size;
     const sessions = this.sessions.clear();
+    const archives = clearArchives(this.options.dataDir);
     this.memory.clear();
     const state = this.state.reset();
     return {
       ok: true,
-      cleared: { memories, sessions },
+      cleared: { memories, sessions, archives },
       state,
       memoryCount: 0,
     };

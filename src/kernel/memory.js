@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
+const DAY_MS = 86_400_000;
+
 /** 中英文粗分词：英文按词，中文按二元组。用于无嵌入模型时的轻量回忆。 */
 export function tokenize(text) {
   const source = String(text || '').toLowerCase();
@@ -23,14 +25,26 @@ export function overlapScore(queryTokens, text) {
   return hit / Math.sqrt(queryTokens.length * Math.max(docTokens.size, 1));
 }
 
-function recencyWeight(ts, now) {
-  const days = Math.max(0, (now - ts) / 86_400_000);
-  return 1 / (1 + days / 14);
+/** 记忆的稳定性（天）：越重要、越常被唤起的记忆衰减越慢。 */
+function defaultStrength(salience, kind) {
+  const value = Number(salience) || 0.5;
+  return kind === 'core' ? Math.max(30, 60 + value * 120) : Math.max(2, 4 + value * 10);
 }
 
 /**
- * 长期记忆：一个可独立使用的 JSON 存储。
- * 召回分数 = 关键词重合 × 0.7 + 时间衰减 × 0.2 + 显著度 × 0.1。
+ * 艾宾浩斯式留存率：R = exp(-Δ天数 / 稳定性)。
+ * 刚形成时为 1，随着时间衰减；被回忆或睡眠整固后稳定性提高，曲线变平。
+ */
+export function retentionOf(episode, now = Date.now()) {
+  const strength = Number(episode?.strength) > 0 ? episode.strength : defaultStrength(episode?.salience, episode?.kind);
+  const last = Number(episode?.lastAccessAt) || Number(episode?.ts) || now;
+  const days = Math.max(0, now - last) / DAY_MS;
+  return Math.min(1, Math.max(0, Math.exp(-days / strength)));
+}
+
+/**
+ * 长期记忆：JSON 存储 + 遗忘曲线。
+ * 召回分数 = 关键词重合 × 0.6 + 留存率 × 0.3 + 显著度 × 0.1。
  */
 export class MemoryStore {
   constructor(options = {}) {
@@ -46,11 +60,24 @@ export class MemoryStore {
 
   _load() {
     try {
-      const raw = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      if (Array.isArray(raw?.episodes)) this.episodes = raw.episodes;
+      const text = fs.readFileSync(this.file, 'utf8').replace(/^\uFEFF/, '');
+      const raw = JSON.parse(text);
+      if (Array.isArray(raw?.episodes)) {
+        this.episodes = raw.episodes.map((episode) => this._normalize(episode));
+      }
     } catch {
       this.episodes = [];
     }
+  }
+
+  _normalize(episode) {
+    if (!episode || typeof episode !== 'object') return episode;
+    if (!Number.isFinite(episode.strength) || episode.strength <= 0) {
+      episode.strength = defaultStrength(episode.salience, episode.kind);
+    }
+    if (!Number.isFinite(episode.lastAccessAt)) episode.lastAccessAt = episode.ts || this.clock();
+    if (!Number.isFinite(episode.accessCount)) episode.accessCount = 0;
+    return episode;
   }
 
   _scheduleSave() {
@@ -74,6 +101,10 @@ export class MemoryStore {
     }
   }
 
+  decorate(episode, now = this.clock()) {
+    return { ...episode, retention: Number(retentionOf(episode, now).toFixed(3)) };
+  }
+
   add({
     sessionId = null,
     user = '',
@@ -86,18 +117,24 @@ export class MemoryStore {
     consolidatedAt = null,
     sourceIds = [],
   } = {}) {
+    const at = ts || this.clock();
+    const normalizedKind = kind === 'core' ? 'core' : 'episode';
+    const normalizedSalience = Math.min(1, Math.max(0, Number(salience) || 0.5));
     const episode = {
       id: crypto.randomUUID(),
-      ts: ts || this.clock(),
+      ts: at,
       sessionId,
       user: String(user || '').slice(0, 4000),
       assistant: String(assistant || '').slice(0, 4000),
       summary: String(summary || user || '').slice(0, 500),
       keywords: Array.isArray(keywords) ? keywords.slice(0, 12).map(String) : [],
-      salience: Math.min(1, Math.max(0, Number(salience) || 0.5)),
-      kind: kind === 'core' ? 'core' : 'episode',
+      salience: normalizedSalience,
+      kind: normalizedKind,
       consolidatedAt: consolidatedAt || null,
       sourceIds: Array.isArray(sourceIds) ? sourceIds.slice(0, 100).map(String) : [],
+      strength: defaultStrength(normalizedSalience, normalizedKind),
+      lastAccessAt: at,
+      accessCount: 0,
     };
     this.episodes.push(episode);
     if (this.episodes.length > this.maxEpisodes) {
@@ -113,11 +150,21 @@ export class MemoryStore {
   }
 
   all() {
-    return [...this.episodes];
+    return [...this.episodes].map((episode) => this.decorate(episode));
   }
 
   recent(limit = 5) {
-    return [...this.episodes].sort((a, b) => b.ts - a.ts).slice(0, limit);
+    return [...this.episodes]
+      .sort((a, b) => b.ts - a.ts)
+      .slice(0, limit)
+      .map((episode) => this.decorate(episode));
+  }
+
+  /** 按时间从新到旧返回，不做数量限制。 */
+  newestFirst() {
+    return [...this.episodes]
+      .sort((a, b) => b.ts - a.ts)
+      .map((episode) => this.decorate(episode));
   }
 
   recall(query, limit = this.recallLimit) {
@@ -128,13 +175,45 @@ export class MemoryStore {
       .map((episode) => {
         const text = [episode.summary, episode.user, episode.keywords?.join(' ')].join('\n');
         const base = overlapScore(queryTokens, text);
-        const score = base * 0.7 + recencyWeight(episode.ts, now) * 0.2 + (episode.salience || 0) * 0.1;
+        const retention = retentionOf(episode, now);
+        const score = base * 0.6 + retention * 0.3 + (episode.salience || 0) * 0.1;
         return { episode, score, base };
       })
       .filter((item) => item.base > 0.04)
       .sort((a, b) => b.score - a.score)
       .slice(0, limit)
-      .map((item) => ({ ...item.episode, score: Number(item.score.toFixed(4)) }));
+      .map((item) => ({ ...this.decorate(item.episode, now), score: Number(item.score.toFixed(4)) }));
+  }
+
+  /** 被回忆时强化：稳定性提高、留存曲线变平（间隔重复效应）。 */
+  rehearse(ids, { factor = 1.8, maxStrength = 120 } = {}) {
+    const idSet = new Set(ids);
+    const now = this.clock();
+    let changed = 0;
+    for (const episode of this.episodes) {
+      if (!idSet.has(episode.id)) continue;
+      this._normalize(episode);
+      episode.accessCount += 1;
+      episode.lastAccessAt = now;
+      episode.strength = Math.min(maxStrength, episode.strength * factor);
+      changed += 1;
+    }
+    if (changed) this._scheduleSave();
+    return changed;
+  }
+
+  /** 睡眠整固：不重置最近访问时间，只提高稳定性。 */
+  strengthen(ids, { factor = 1.35, maxStrength = 365 } = {}) {
+    const idSet = new Set(ids);
+    let changed = 0;
+    for (const episode of this.episodes) {
+      if (!idSet.has(episode.id)) continue;
+      this._normalize(episode);
+      episode.strength = Math.min(maxStrength, episode.strength * factor);
+      changed += 1;
+    }
+    if (changed) this._scheduleSave();
+    return changed;
   }
 
   /** 尚未参与睡眠整固的普通记忆，按时间从旧到新。 */
@@ -142,7 +221,8 @@ export class MemoryStore {
     return this.episodes
       .filter((episode) => episode.kind !== 'core' && !episode.consolidatedAt && episode.summary)
       .sort((a, b) => a.ts - b.ts)
-      .slice(0, limit);
+      .slice(0, limit)
+      .map((episode) => this.decorate(episode));
   }
 
   /** 标记这些记忆已被睡眠整理过，不再重复处理。 */
@@ -160,9 +240,14 @@ export class MemoryStore {
   }
 
   remove(id) {
+    return this.removeMany([id]) > 0;
+  }
+
+  removeMany(ids) {
+    const idSet = new Set(ids);
     const before = this.episodes.length;
-    this.episodes = this.episodes.filter((episode) => episode.id !== id);
-    const removed = this.episodes.length !== before;
+    this.episodes = this.episodes.filter((episode) => !idSet.has(episode.id));
+    const removed = before - this.episodes.length;
     if (removed) this._scheduleSave();
     return removed;
   }

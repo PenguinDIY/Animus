@@ -1,7 +1,7 @@
 import http from 'node:http';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { publicProvider, PROVIDER_PROTOCOLS } from '../kernel/index.js';
+import { publicProvider, PROVIDER_PROTOCOLS, listArchives, readArchive } from '../kernel/index.js';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -199,6 +199,27 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
       if (req.method === 'POST' && pathname === '/api/sleep') {
         const result = await kernel.sleep();
         json(res, 200, result);
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/archives') {
+        json(res, 200, { files: listArchives(kernel.dataDir) });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/archive') {
+        const name = url.searchParams.get('name') || '';
+        const content = readArchive(kernel.dataDir, name);
+        if (content === null) {
+          json(res, 404, { error: '记忆文件不存在' });
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'text/markdown; charset=utf-8',
+          'Content-Length': Buffer.byteLength(content),
+          'Cache-Control': 'no-store',
+        });
+        res.end(content);
         return;
       }
 

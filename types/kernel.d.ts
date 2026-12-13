@@ -48,6 +48,12 @@ export interface MemoryEpisode {
   kind?: 'episode' | 'core';
   consolidatedAt?: number | null;
   sourceIds?: string[];
+  /** 稳定性（天），越大衰减越慢 */
+  strength?: number;
+  lastAccessAt?: number;
+  accessCount?: number;
+  /** 艾宾浩斯式留存率，0–1；由读取时计算 */
+  retention?: number;
   /** 仅 recall() 结果会带相关性分数 */
   score?: number;
 }
@@ -253,19 +259,22 @@ export interface SleepResult {
   ok: true;
   sleptAt: number;
   durationMs: number;
-  /** 本次参与整理的普通记忆条数 */
-  processed: number;
-  /** 新生成的核心记忆 */
-  core: MemoryEpisode[];
+  /** 睡眠后保留的活跃记忆数量（最多 10） */
+  retained: number;
+  /** 写入记忆文件的较早记忆数量 */
+  archived: number;
+  archiveFile: string | null;
+  archiveName: string | null;
   note: string;
   state: StateSnapshot;
   memoryCount: number;
+  memories: Array<{ summary: string; ts: number; retention: number }>;
   warning: string | null;
 }
 
 export interface RestoreResult {
   ok: true;
-  cleared: { memories: number; sessions: number };
+  cleared: { memories: number; sessions: number; archives: number };
   state: StateSnapshot;
   memoryCount: number;
 }
@@ -323,10 +332,14 @@ export declare class MemoryStore {
   add(episode?: Partial<MemoryEpisode> & { summary: string }): MemoryEpisode;
   all(): MemoryEpisode[];
   recent(limit?: number): MemoryEpisode[];
+  newestFirst(): MemoryEpisode[];
   recall(query: string, limit?: number): MemoryEpisode[];
   unconsolidated(limit?: number): MemoryEpisode[];
   markConsolidated(ids: string[], at?: number): number;
+  rehearse(ids: string[], options?: { factor?: number; maxStrength?: number }): number;
+  strengthen(ids: string[], options?: { factor?: number; maxStrength?: number }): number;
   remove(id: string): boolean;
+  removeMany(ids: string[]): number;
   clear(): void;
   flush(): void;
 }
@@ -394,20 +407,29 @@ export declare function createProtocolClient(
   config: LLMOptions & { api?: string; model: string; reasoningEffort?: string | null },
 ): LLMClientLike;
 
-export declare function parseSleepOutput(text: string): {
-  core: Array<{ summary: string; keywords: string[]; salience: number }>;
-  note: string;
-};
+export declare function retentionOf(episode: MemoryEpisode, now?: number): number;
 
-export declare function consolidateMemories(params: {
+export declare function summarizeMemoriesForArchive(params: {
   llm: LLMClientLike;
   name: string;
-  pending: MemoryEpisode[];
-  existingCore?: MemoryEpisode[];
-}): Promise<{
-  core: Array<{ summary: string; keywords: string[]; salience: number }>;
+  memories: MemoryEpisode[];
+}): Promise<string>;
+
+export declare function fallbackArchiveBody(memories: MemoryEpisode[]): string;
+
+export declare function writeSleepArchive(params: {
+  dir: string;
+  at: number;
+  memories: MemoryEpisode[];
+  retainedCount: number;
+  body: string;
   note: string;
-}>;
+}): { file: string; relative: string; name: string; size: number } | null;
+
+export declare function listArchives(dataDir: string): Array<{ name: string; size: number; mtime: number }>;
+export declare function readArchive(dataDir: string, name: string): string | null;
+export declare function clearArchives(dataDir: string): number;
+export declare function memoryDir(dataDir: string): string;
 
 export declare class AnimusKernel {
   constructor(options?: KernelOptions);

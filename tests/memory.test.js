@@ -72,6 +72,41 @@ test('睡眠整固只会处理未标记的普通记忆', () => {
   assert.equal(store.all().filter((memory) => memory.kind === 'core').length, 1);
 });
 
+test('遗忘曲线：留存随时间下降，回忆与睡眠会强化稳定性', () => {
+  let now = Date.UTC(2026, 0, 1);
+  const store = new MemoryStore({ dir: tempDir(), clock: () => now });
+  const episode = store.add({ summary: '一条会被遗忘的记忆', salience: 0.8 });
+
+  const fresh = store.decorate(episode).retention;
+  assert.equal(fresh, 1);
+
+  now += 2 * 86_400_000;
+  const decayed = store.decorate(episode).retention;
+  assert.ok(decayed < fresh);
+  assert.ok(decayed > 0);
+
+  const strengthBefore = store.all()[0].strength;
+  assert.equal(store.rehearse([episode.id]), 1);
+  const rehearsed = store.decorate(episode).retention;
+  assert.ok(rehearsed > decayed);
+  assert.ok(store.all()[0].strength > strengthBefore);
+  assert.equal(store.all()[0].accessCount, 1);
+
+  const beforeSleep = store.all()[0].strength;
+  assert.equal(store.strengthen([episode.id]), 1);
+  assert.ok(store.all()[0].strength > beforeSleep);
+});
+
+test('记忆文件归档后可以从活跃记忆中批量移除', () => {
+  const store = new MemoryStore({ dir: tempDir() });
+  const a = store.add({ summary: 'A' });
+  const b = store.add({ summary: 'B' });
+  const c = store.add({ summary: 'C' });
+  assert.equal(store.removeMany([a.id, b.id]), 2);
+  assert.equal(store.size, 1);
+  assert.equal(store.all()[0].id, c.id);
+});
+
 test('reset 后记忆为空', () => {
   const dir = tempDir();
   const store = new MemoryStore({ dir });

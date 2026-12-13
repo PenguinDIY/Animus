@@ -413,6 +413,23 @@ textarea {
   font-size: 10.5px;
 }
 
+.archive-link {
+  display: block;
+  margin: -2px 0 10px 2px;
+  color: #9d8bd8;
+  font-size: 10.5px;
+  text-decoration: none;
+}
+
+.archive-link:hover {
+  color: #c3b4ff;
+  text-decoration: underline;
+}
+
+.archive-link[hidden] {
+  display: none !important;
+}
+
 .memories li.empty {
   background: none;
   border: 1px dashed rgba(255, 255, 255, 0.09);

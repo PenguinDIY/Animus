@@ -220,9 +220,19 @@ test('端到端：真实 HTTP 服务 + OpenAI 兼容流式接口', async (t) => 
 
   const sleepResult = await (await fetch(`${base}/api/sleep`, { method: 'POST' })).json();
   assert.equal(sleepResult.ok, true);
-  assert.equal(sleepResult.processed, 0);
+  assert.equal(sleepResult.retained, 0);
+  assert.equal(sleepResult.archived, 0);
+  assert.equal(sleepResult.archiveFile, null);
   assert.equal(sleepResult.state.energy, 1);
   assert.equal(sleepResult.state.sleeps, 1);
+
+  const archiveDir = path.join(dataDir, 'memory');
+  fs.mkdirSync(archiveDir, { recursive: true });
+  fs.writeFileSync(path.join(archiveDir, 'test-archive.md'), '# 测试记忆文件\n', 'utf8');
+  const archives = await (await fetch(`${base}/api/archives`)).json();
+  assert.equal(archives.files.length, 1);
+  const archiveContent = await (await fetch(`${base}/api/archive?name=test-archive.md`)).text();
+  assert.match(archiveContent, /测试记忆文件/);
 
   const state = await (await fetch(`${base}/api/state`)).json();
   assert.equal(state.state.turns, 1);
@@ -245,8 +255,12 @@ test('端到端：真实 HTTP 服务 + OpenAI 兼容流式接口', async (t) => 
   ).json();
   assert.equal(restored.ok, true);
   assert.equal(restored.cleared.sessions, 1);
+  assert.equal(restored.cleared.archives, 1);
   assert.equal(restored.state.turns, 0);
   assert.equal(restored.health.name, 'Animus');
+
+  const archivesAfterRestore = await (await fetch(`${base}/api/archives`)).json();
+  assert.equal(archivesAfterRestore.files.length, 0);
 
   const stateAfterRestore = await (await fetch(`${base}/api/state`)).json();
   assert.equal(stateAfterRestore.state.turns, 0);

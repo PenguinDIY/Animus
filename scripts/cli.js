@@ -64,10 +64,13 @@ async function main() {
         const seconds = (result.durationMs / 1000).toFixed(1);
         console.log(
           c.dim(
-            `☾ 醒来：能量 ${result.state.energy.toFixed(2)} · ${result.processed} 条记忆 → ${result.core.length} 条核心 · ${seconds}s`,
+            `☾ 醒来：保留 ${result.retained} 条记忆 · 归档 ${result.archived} 条 · ${seconds}s`,
           ),
         );
-        for (const memory of result.core) console.log(c.dim(`  · ${memory.summary}`));
+        for (const memory of result.memories) {
+          console.log(c.dim(`  · 留存 ${Math.round(memory.retention * 100)}%  ${memory.summary}`));
+        }
+        if (result.archiveFile) console.log(c.dim(`  记忆文件：data/${result.archiveFile}`));
         if (result.note) console.log(c.dim(`  「${result.note}」`));
         if (result.warning) console.log(`\x1b[33m! ${result.warning}\x1b[0m`);
       } catch (err) {
