@@ -1,0 +1,13 @@
+# 密钥与本地配置 —— 绝不提交
+.env
+.env.*
+!.env.example
+
+# 运行时数据（记忆、会话、日志）
+data/
+*.log
+
+# 依赖与系统文件
+node_modules/
+.DS_Store
+Thumbs.db

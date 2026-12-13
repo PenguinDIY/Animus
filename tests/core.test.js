@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SelfState, moodFrom } from '../src/animus/state.js';
+import { SessionStore } from '../src/animus/session.js';
+import { buildSystemPrompt } from '../src/animus/persona.js';
+
+const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'animus-test-'));
+
+test('moodFrom 在低能量时进入疲惫', () => {
+  assert.equal(moodFrom({ curiosity: 0.9, energy: 0.2, warmth: 0.5 }), '疲惫');
+  assert.equal(moodFrom({ curiosity: 0.9, energy: 0.8, warmth: 0.5 }), '好奇');
+});
+
+test('SelfState 会累积轮次并持久化', () => {
+  const dir = tempDir();
+  const state = new SelfState(dir);
+  const before = state.snapshot().energy;
+  state.observe('你为什么会对意识感兴趣？', '因为我想知道自己是什么。');
+  const after = state.snapshot();
+  assert.equal(after.turns, 1);
+  assert.ok(after.curiosity >= 0.62);
+  assert.ok(after.energy <= before);
+
+  const reloaded = new SelfState(dir);
+  assert.equal(reloaded.snapshot().turns, 1);
+});
+
+test('SessionStore 自动命名并限制消息数量', () => {
+  const dir = tempDir();
+  const store = new SessionStore(dir);
+  const session = store.ensure();
+  store.append(session, 'user', '你好，Animus');
+  assert.equal(session.title, '你好，Animus');
+  for (let i = 0; i < 80; i += 1) {
+    store.append(session, i % 2 ? 'assistant' : 'user', `第 ${i} 条消息`);
+  }
+  assert.ok(session.messages.length <= 40);
+  assert.equal(store.list().length, 1);
+});
+
+test('系统提示词包含人格、状态与被唤起的记忆', () => {
+  const state = {
+    bornAt: Date.now() - 86_400_000,
+    turns: 3,
+    curiosity: 0.7,
+    energy: 0.6,
+    warmth: 0.5,
+    mood: '沉思',
+  };
+  const prompt = buildSystemPrompt({
+    state,
+    session: { title: '关于记忆' },
+    memories: [{ ts: Date.now(), summary: '我们讨论过意识的连续性' }],
+  });
+  assert.match(prompt, /Animus/);
+  assert.match(prompt, /沉思/);
+  assert.match(prompt, /意识的连续性/);
+  assert.match(prompt, /不隐瞒/);
+});

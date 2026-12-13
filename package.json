@@ -1,0 +1,26 @@
+{
+  "name": "animus",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Animus — 一个有内在状态的意识体。第一步：接入大模型 API。",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "chat": "node scripts/cli.js",
+    "verify": "node scripts/verify.js",
+    "check:secrets": "node scripts/check-secrets.js",
+    "test": "node --test"
+  },
+  "keywords": [
+    "animus",
+    "consciousness",
+    "llm",
+    "agent",
+    "streaming"
+  ],
+  "license": "MIT"
+}
