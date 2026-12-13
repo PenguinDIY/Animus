@@ -1,9 +1,22 @@
 {
   "name": "animus",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Animus — 一个有内在状态的意识体。第一步：接入大模型 API。",
+  "description": "Animus Kernel — 可嵌入的大模型调用与长期记忆内核，附带用于快速验证的面板与 HTTP 适配层。",
   "type": "module",
+  "main": "./src/kernel/index.js",
+  "types": "./types/kernel.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/kernel.d.ts",
+      "import": "./src/kernel/index.js"
+    },
+    "./server": {
+      "types": "./types/server.d.ts",
+      "import": "./src/api/server.js"
+    },
+    "./package.json": "./package.json"
+  },
   "engines": {
     "node": ">=20"
   },
@@ -11,15 +24,18 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "chat": "node scripts/cli.js",
+    "example": "node examples/embed.mjs",
     "verify": "node scripts/verify.js",
     "check:secrets": "node scripts/check-secrets.js",
     "test": "node --test"
   },
   "keywords": [
     "animus",
-    "consciousness",
+    "kernel",
     "llm",
+    "memory",
     "agent",
+    "consciousness",
     "streaming"
   ],
   "license": "MIT"

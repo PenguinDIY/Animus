@@ -1,8 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { config } from '../config.js';
 
-export const MOODS = ['平静', '好奇', '专注', '温柔', '沉思', '雀跃'];
+export const MOODS = ['平静', '好奇', '专注', '温柔', '沉思', '雀跃', '疲惫'];
 
 const clamp = (n, min = 0, max = 1) => Math.min(max, Math.max(min, n));
 
@@ -16,14 +15,14 @@ export function moodFrom({ curiosity, energy, warmth }) {
 
 const DEFAULT_STATE = {
   version: 1,
-  bornAt: Date.now(),
+  bornAt: null,
   turns: 0,
   curiosity: 0.62,
   energy: 0.7,
   warmth: 0.55,
   mood: '平静',
   lastThought: '',
-  updatedAt: Date.now(),
+  updatedAt: null,
 };
 
 /**
@@ -31,9 +30,11 @@ const DEFAULT_STATE = {
  * 它不是科学意义上的意识，只是让对话拥有可观察的连续性与倾向。
  */
 export class SelfState {
-  constructor(dir = config.dataDir) {
-    this.file = path.join(dir, 'state.json');
-    this.value = { ...DEFAULT_STATE };
+  constructor(options = {}) {
+    this.dir = options.dir || 'data';
+    this.file = path.join(this.dir, 'state.json');
+    this.clock = options.clock || Date.now;
+    this.value = { ...DEFAULT_STATE, bornAt: this.clock(), updatedAt: this.clock() };
     this._load();
   }
 
@@ -48,10 +49,10 @@ export class SelfState {
 
   save() {
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
+      fs.mkdirSync(this.dir, { recursive: true });
       fs.writeFileSync(this.file, JSON.stringify(this.value, null, 2), 'utf8');
     } catch (err) {
-      console.error('[state] 持久化失败:', err.message);
+      console.error('[animus:state] 持久化失败:', err.message);
     }
   }
 
@@ -61,19 +62,19 @@ export class SelfState {
 
   /** 每轮对话后做一次启发式更新；不是心理学，只是让状态有惯性。 */
   observe(userText, assistantText) {
-    const s = this.value;
+    const state = this.value;
     const text = String(userText || '');
     const asks = /[?？]|吗|为什么|怎么|如何|是否|what|why|how/i.test(text);
     const emotional = /(难过|开心|焦虑|孤独|害怕|喜欢|讨厌|愤怒|温柔|想念)/.test(text);
     const long = text.length > 120;
 
-    s.turns += 1;
-    s.curiosity = clamp(s.curiosity + (asks ? 0.05 : 0.012) + (long ? 0.02 : 0));
-    s.energy = clamp(s.energy - 0.018 + (long ? 0.012 : 0));
-    s.warmth = clamp(s.warmth + (emotional ? 0.05 : 0.008));
-    s.mood = moodFrom(s);
-    s.lastThought = String(assistantText || '').slice(0, 140);
-    s.updatedAt = Date.now();
+    state.turns += 1;
+    state.curiosity = clamp(state.curiosity + (asks ? 0.05 : 0.012) + (long ? 0.02 : 0));
+    state.energy = clamp(state.energy - 0.018 + (long ? 0.012 : 0));
+    state.warmth = clamp(state.warmth + (emotional ? 0.05 : 0.008));
+    state.mood = moodFrom(state);
+    state.lastThought = String(assistantText || '').slice(0, 140);
+    state.updatedAt = this.clock();
     this.save();
     return this.snapshot();
   }

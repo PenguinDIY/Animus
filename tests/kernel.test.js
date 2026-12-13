@@ -1,0 +1,126 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createKernel, KernelError } from '../src/kernel/index.js';
+
+const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'animus-kernel-'));
+
+class FakeLLM {
+  constructor() {
+    this.model = 'fake-model';
+    this.baseURL = 'http://fake.local/v1';
+    this.hasKey = true;
+    this.seenMessages = [];
+  }
+
+  async stream(messages, options = {}) {
+    this.seenMessages.push(messages);
+    options.onReasoning?.('先想一下。');
+    options.onContent?.('你好，');
+    options.onContent?.('我是内核。');
+    return {
+      content: '你好，我是内核。',
+      reasoning: '先想一下。',
+      usage: { total_tokens: 12 },
+      finishReason: 'stop',
+      model: this.model,
+    };
+  }
+
+  async complete() {
+    return {
+      content: '{"summary":"用户与内核打了招呼","keywords":["问候","内核"],"salience":0.6}',
+      reasoning: '',
+      usage: { total_tokens: 8 },
+      model: this.model,
+    };
+  }
+}
+
+test('内核 chat 返回完整结果并按顺序推送事件', async () => {
+  const dir = tempDir();
+  const llm = new FakeLLM();
+  const kernel = createKernel({ dataDir: dir, llmClient: llm });
+  const events = [];
+
+  const result = await kernel.chat({
+    message: '你好',
+    onEvent: (event) => events.push(event.type),
+  });
+
+  assert.deepEqual(events, ['meta', 'reasoning', 'delta', 'delta', 'state', 'done', 'memory']);
+  assert.equal(result.content, '你好，我是内核。');
+  assert.equal(result.reasoning, '先想一下。');
+  assert.equal(result.sessionId.length > 0, true);
+  assert.equal(result.state.turns, 1);
+  assert.equal(result.memory.summary, '用户与内核打了招呼');
+  assert.equal(kernel.memory.size, 1);
+
+  const session = kernel.sessions.get(result.sessionId);
+  assert.equal(session.messages.length, 2);
+  assert.equal(session.messages[1].content, '你好，我是内核。');
+  kernel.close();
+});
+
+test('记忆与状态在重建内核后仍然存在', async () => {
+  const dir = tempDir();
+  const first = createKernel({ dataDir: dir, llmClient: new FakeLLM() });
+  const result = await first.chat({ message: '记住这次见面' });
+  first.close();
+
+  const second = createKernel({ dataDir: dir, llmClient: new FakeLLM() });
+  assert.equal(second.memory.size, 1);
+  assert.equal(second.state.snapshot().turns, 1);
+  assert.ok(second.sessions.get(result.sessionId));
+  const recalled = second.recall('见面');
+  assert.ok(recalled.length >= 1);
+  second.close();
+});
+
+test('可注入自定义人格提示词，内核不依赖 HTTP 或环境变量', async () => {
+  const llm = new FakeLLM();
+  const kernel = createKernel({
+    dataDir: tempDir(),
+    llmClient: llm,
+    identity: { name: 'TestMind', tagline: '测试意识体' },
+    systemPromptBuilder: ({ identity }) => `你是 ${identity.name}，一个测试用内核。`,
+  });
+
+  await kernel.chat({ message: '你好' });
+  const system = llm.seenMessages[0][0];
+  assert.equal(system.role, 'system');
+  assert.match(system.content, /TestMind/);
+  assert.equal(kernel.health().name, 'TestMind');
+  kernel.close();
+});
+
+test('手动写入记忆与空消息校验', async () => {
+  const kernel = createKernel({ dataDir: tempDir(), llmClient: new FakeLLM(), reflection: false });
+
+  const episode = kernel.remember({
+    summary: '用户希望内核保持诚实',
+    keywords: ['诚实'],
+    salience: 0.8,
+  });
+  assert.equal(episode.summary, '用户希望内核保持诚实');
+  assert.equal(kernel.memory.size, 1);
+
+  await assert.rejects(kernel.chat({ message: '   ' }), (err) => err instanceof KernelError && err.status === 400);
+  assert.throws(() => kernel.remember({ summary: '' }), KernelError);
+
+  kernel.close();
+  await assert.rejects(kernel.chat({ message: '还在吗' }), (err) => err.status === 409);
+});
+
+test('关闭内核会落盘待写入的数据', async () => {
+  const dir = tempDir();
+  const kernel = createKernel({ dataDir: dir, llmClient: new FakeLLM() });
+  kernel.remember({ summary: '关掉之前也要记住' });
+  kernel.close();
+
+  assert.ok(fs.existsSync(path.join(dir, 'memories.json')));
+  const raw = JSON.parse(fs.readFileSync(path.join(dir, 'memories.json'), 'utf8'));
+  assert.equal(raw.episodes.length, 1);
+});

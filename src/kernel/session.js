@@ -1,12 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { config } from '../config.js';
 
 export class SessionStore {
-  constructor(dir = config.dataDir) {
-    this.dir = dir;
-    this.file = path.join(dir, 'sessions.json');
+  constructor(options = {}) {
+    this.dir = options.dir || 'data';
+    this.file = path.join(this.dir, 'sessions.json');
+    this.maxMessages = options.maxMessages ?? 40;
+    this.maxSessions = options.maxSessions ?? 100;
+    this.clock = options.clock || Date.now;
     this.sessions = new Map();
     this._saveTimer = null;
     this._load();
@@ -15,8 +17,8 @@ export class SessionStore {
   _load() {
     try {
       const raw = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      for (const s of raw?.sessions || []) {
-        if (s?.id) this.sessions.set(s.id, s);
+      for (const session of raw?.sessions || []) {
+        if (session?.id) this.sessions.set(session.id, session);
       }
     } catch {
       /* first run */
@@ -38,12 +40,12 @@ export class SessionStore {
       fs.mkdirSync(this.dir, { recursive: true });
       const list = [...this.sessions.values()]
         .sort((a, b) => b.updatedAt - a.updatedAt)
-        .slice(0, config.session.maxSessions);
+        .slice(0, this.maxSessions);
       const tmp = `${this.file}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify({ version: 1, sessions: list }, null, 2), 'utf8');
       fs.renameSync(tmp, this.file);
     } catch (err) {
-      console.error('[sessions] 持久化失败:', err.message);
+      console.error('[animus:sessions] 持久化失败:', err.message);
     }
   }
 
@@ -54,11 +56,12 @@ export class SessionStore {
   ensure(id) {
     let session = id ? this.sessions.get(id) : undefined;
     if (session) return session;
+    const now = this.clock();
     session = {
       id: crypto.randomUUID(),
       title: '未命名对话',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+      createdAt: now,
+      updatedAt: now,
       messages: [],
     };
     this.sessions.set(session.id, session);
@@ -67,11 +70,11 @@ export class SessionStore {
   }
 
   append(session, role, content, extra = {}) {
-    session.messages.push({ role, content, ts: Date.now(), ...extra });
-    if (session.messages.length > config.session.maxMessages) {
-      session.messages = session.messages.slice(-config.session.maxMessages);
+    session.messages.push({ role, content, ts: this.clock(), ...extra });
+    if (session.messages.length > this.maxMessages) {
+      session.messages = session.messages.slice(-this.maxMessages);
     }
-    session.updatedAt = Date.now();
+    session.updatedAt = this.clock();
     if (session.title === '未命名对话' && role === 'user') {
       session.title = content.replace(/\s+/g, ' ').trim().slice(0, 24) || '未命名对话';
     }
@@ -82,19 +85,25 @@ export class SessionStore {
     const session = this.sessions.get(id);
     if (!session) return null;
     session.messages = [];
-    session.updatedAt = Date.now();
+    session.updatedAt = this.clock();
     this._scheduleSave();
     return session;
+  }
+
+  delete(id) {
+    const removed = this.sessions.delete(id);
+    if (removed) this._scheduleSave();
+    return removed;
   }
 
   list() {
     return [...this.sessions.values()]
       .sort((a, b) => b.updatedAt - a.updatedAt)
-      .map((s) => ({
-        id: s.id,
-        title: s.title,
-        updatedAt: s.updatedAt,
-        messages: s.messages.length,
+      .map((session) => ({
+        id: session.id,
+        title: session.title,
+        updatedAt: session.updatedAt,
+        messages: session.messages.length,
       }));
   }
 }

@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { SelfState, moodFrom } from '../src/animus/state.js';
-import { SessionStore } from '../src/animus/session.js';
-import { buildSystemPrompt } from '../src/animus/persona.js';
+import { SelfState, moodFrom } from '../src/kernel/state.js';
+import { SessionStore } from '../src/kernel/session.js';
+import { buildSystemPrompt } from '../src/kernel/persona.js';
 
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'animus-test-'));
 
@@ -16,7 +16,7 @@ test('moodFrom 在低能量时进入疲惫', () => {
 
 test('SelfState 会累积轮次并持久化', () => {
   const dir = tempDir();
-  const state = new SelfState(dir);
+  const state = new SelfState({ dir });
   const before = state.snapshot().energy;
   state.observe('你为什么会对意识感兴趣？', '因为我想知道自己是什么。');
   const after = state.snapshot();
@@ -24,13 +24,13 @@ test('SelfState 会累积轮次并持久化', () => {
   assert.ok(after.curiosity >= 0.62);
   assert.ok(after.energy <= before);
 
-  const reloaded = new SelfState(dir);
+  const reloaded = new SelfState({ dir });
   assert.equal(reloaded.snapshot().turns, 1);
 });
 
 test('SessionStore 自动命名并限制消息数量', () => {
   const dir = tempDir();
-  const store = new SessionStore(dir);
+  const store = new SessionStore({ dir });
   const session = store.ensure();
   store.append(session, 'user', '你好，Animus');
   assert.equal(session.title, '你好，Animus');
