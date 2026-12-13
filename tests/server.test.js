@@ -185,10 +185,11 @@ test('端到端：真实 HTTP 服务 + OpenAI 兼容流式接口', async (t) => 
     await fetch(`${base}/api/providers`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: 'mock-two', name: 'Renamed', apiKey: '' }),
+      body: JSON.stringify({ id: 'mock-two', name: 'Renamed', apiKey: '', api: 'openai-responses' }),
     })
   ).json();
   assert.equal(patched.provider.name, 'Renamed');
+  assert.equal(patched.provider.api, 'openai-responses');
   assert.equal(patched.provider.hasKey, true);
 
   const state = await (await fetch(`${base}/api/state`)).json();

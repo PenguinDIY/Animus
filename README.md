@@ -128,7 +128,7 @@ const kernel = createKernel({
 
 支持：
 
-- **四种协议**：OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Google Gemini。协议创建后不可更改，换协议请新建厂商。
+- **四种协议**：OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Google Gemini。协议可随时切换，下一轮对话按新协议发送。
 - **Provider ID 可修改**：保存时自动迁移默认模型与会话记录里的 `providerId` 引用。
 - 一个厂商下配置多个模型，单选设为默认；顶部模型选择器随时切换。
 - **拉取后可勾选**：从 `GET {baseURL}/models` 拿到列表后打开可搜索的选择面板，只把勾选的模型并入列表；未出现在列表里的已配置模型会保留。接口不支持时手动填写即可。

@@ -253,8 +253,10 @@ export class ProviderStore {
       provider.name = name.slice(0, 80);
     }
     if (patch.baseURL !== undefined) provider.baseURL = normalizeBaseURL(patch.baseURL);
-    if (patch.api !== undefined && patch.api !== provider.api) {
-      throw new ProviderError('Provider 协议不可更改，请新建厂商');
+    if (patch.api !== undefined) {
+      const api = String(patch.api);
+      if (!PROVIDER_PROTOCOLS.includes(api)) throw new ProviderError(`暂不支持的协议：${api}`);
+      provider.api = api;
     }
     if (patch.models !== undefined) provider.models = normalizeModels(patch.models);
 

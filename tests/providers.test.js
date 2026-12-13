@@ -63,7 +63,10 @@ test('创建厂商时校验 ID、协议、模型，并可更新密钥', () => {
   assert.throws(() => store.create({ id: 'BAD ID', name: 'x', baseURL: 'https://x.example', models: [{ id: 'm' }] }), ProviderError);
   assert.throws(() => store.create({ name: 'x', baseURL: 'not-a-url', models: [{ id: 'm' }] }), ProviderError);
   assert.throws(() => store.create({ name: 'x', baseURL: 'https://x.example', models: [] }), ProviderError);
-  assert.throws(() => store.update('my-gateway', { api: 'anthropic-messages' }), ProviderError);
+
+  store.update('my-gateway', { api: 'anthropic-messages' });
+  assert.equal(store.get('my-gateway').api, 'anthropic-messages');
+  assert.throws(() => store.update('my-gateway', { api: 'not-a-protocol' }), ProviderError);
 });
 
 test('切换默认模型、解析回退与删除厂商', () => {

@@ -669,8 +669,8 @@ function selectProvider(id) {
   els.pIdHint.textContent = `当前 ID：${provider.id}；修改后默认模型与会话引用会自动迁移。`;
   els.pBaseurl.value = provider.baseURL;
   els.pProtocol.value = provider.api;
-  els.pProtocol.disabled = true;
-  els.pProtocol.title = '协议创建后不可修改，如需更换请新建厂商';
+  els.pProtocol.disabled = false;
+  els.pProtocol.title = '切换协议后，下一轮对话立即生效';
   els.pKey.value = '';
   els.pKey.placeholder = provider.hasKey ? `已保存 ${provider.keyPreview}，留空保持不变` : '输入 API Key';
   els.pKeyHint.textContent = provider.hasKey ? '密钥只保存在本机，接口只返回掩码。' : '尚未保存密钥。';
@@ -768,6 +768,7 @@ async function saveProvider(event) {
   } else {
     const newId = els.pId.value.trim();
     if (newId && newId !== settings.editingId) payload.newId = newId;
+    payload.api = els.pProtocol.value;
     if (els.pKey.value.trim()) payload.apiKey = els.pKey.value.trim();
     if (settings.clearKey) payload.clearApiKey = true;
   }
