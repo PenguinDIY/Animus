@@ -1,4 +1,4 @@
-import { LLMClient } from './llm.js';
+import { createProtocolClient } from './protocols.js';
 import { MemoryStore } from './memory.js';
 import { SelfState } from './state.js';
 import { SessionStore } from './session.js';
@@ -44,7 +44,7 @@ export class AnimusKernel {
       seed: this.options.llm,
       clock: this.options.clock,
     });
-    this.clientFactory = options.clientFactory || ((config) => new LLMClient(config));
+    this.clientFactory = options.clientFactory || ((config) => createProtocolClient(config));
     this._injectedClient = options.llmClient || null;
     this.memory = new MemoryStore({
       dir: this.options.dataDir,
@@ -74,28 +74,31 @@ export class AnimusKernel {
     } catch {
       target = null;
     }
-    return target ? this._clientFor(target.provider, target.model.id) : null;
+    return target ? this._clientFor(target.provider, target.model.id, target.reasoningEffort) : null;
   }
 
   _assertOpen() {
     if (this._closed) throw new KernelError('内核已关闭', 409);
   }
 
-  _clientFor(provider, modelId) {
+  _clientFor(provider, modelId, reasoningEffort = null) {
     if (this._injectedClient) return this._injectedClient;
+    const model = provider.models.find((item) => item.id === modelId);
+    const wireEffort = model?.reasoningEfforts?.[reasoningEffort] ?? null;
     return this.clientFactory({
       baseURL: provider.baseURL,
       apiKey: provider.apiKey,
       api: provider.api,
       model: modelId,
+      reasoningEffort: wireEffort,
       temperature: this.options.llm.temperature,
       maxTokens: this.options.llm.maxTokens,
       timeoutMs: this.options.llm.timeoutMs,
     });
   }
 
-  _targetFor({ providerId, modelId } = {}) {
-    const target = this.providers.resolve({ providerId, modelId });
+  _targetFor({ providerId, modelId, reasoningEffort } = {}) {
+    const target = this.providers.resolve({ providerId, modelId, reasoningEffort });
     if (!target) throw new KernelError('尚未配置可用模型，请先在设置中添加厂商', 409);
     return target;
   }
@@ -131,6 +134,7 @@ export class AnimusKernel {
       provider: provider?.id || (client ? 'injected' : null),
       providerName: provider?.name || (client ? '注入客户端' : ''),
       model: client?.model || model?.id || '',
+      reasoningEffort: target?.reasoningEffort || null,
       baseURL,
       providerHost,
       hasKey: client ? Boolean(client.hasKey) : Boolean(provider?.apiKey),
@@ -169,13 +173,14 @@ export class AnimusKernel {
     reflect = this.options.reflection,
     providerId,
     modelId,
+    reasoningEffort,
   } = {}) {
     this._assertOpen();
     const userText = String(message ?? '').trim();
     if (!userText) throw new KernelError('消息不能为空', 400);
 
-    const target = this._targetFor({ providerId, modelId });
-    const client = this._clientFor(target.provider, target.model.id);
+    const target = this._targetFor({ providerId, modelId, reasoningEffort });
+    const client = this._clientFor(target.provider, target.model.id, target.reasoningEffort);
     const session = this.sessions.ensure(sessionId ? String(sessionId) : undefined);
     const recalled = this.memory.recall(userText);
     const messages = this._buildMessages({ session, userText, recalled });
@@ -197,6 +202,7 @@ export class AnimusKernel {
       providerName: target.provider.name,
       modelId: target.model.id,
       model: client.model || target.model.id,
+      reasoningEffort: target.reasoningEffort,
       recalled: recalled.map((memory) => ({
         id: memory.id,
         summary: memory.summary,
@@ -215,6 +221,7 @@ export class AnimusKernel {
       reasoning: result.reasoning ? result.reasoning.slice(0, 8000) : undefined,
       providerId: target.provider.id,
       modelId: target.model.id,
+      reasoningEffort: target.reasoningEffort || undefined,
     });
     const nextState = this.state.observe(userText, result.content);
     emit({ type: 'state', state: nextState });
@@ -252,6 +259,7 @@ export class AnimusKernel {
       sessionId: session.id,
       providerId: target.provider.id,
       modelId: target.model.id,
+      reasoningEffort: target.reasoningEffort,
       content: result.content,
       reasoning: result.reasoning,
       usage: result.usage,
@@ -275,17 +283,27 @@ export class AnimusKernel {
     return this.memory.recall(query, limit);
   }
 
-  setDefaultModel(providerId, modelId) {
+  setDefaultModel(providerId, modelId, reasoningEffort) {
     this._assertOpen();
-    return this.providers.setDefault(providerId, modelId);
+    return this.providers.setDefault(providerId, modelId, reasoningEffort);
+  }
+
+  /** 更新厂商；若改了 Provider ID，同时迁移历史会话里的引用。 */
+  updateProvider(id, patch = {}) {
+    this._assertOpen();
+    const oldId = id;
+    const provider = this.providers.update(id, patch);
+    if (provider.id !== oldId) this.sessions.renameProvider(oldId, provider.id);
+    return provider;
   }
 
   /** 测试某个厂商/模型，可使用表单里的草稿配置。 */
-  async testModel({ providerId, baseURL, apiKey, modelId } = {}) {
+  async testModel({ providerId, baseURL, apiKey, modelId, api } = {}) {
     this._assertOpen();
     let url;
     let key;
     let model;
+    let protocol = api;
 
     if (providerId) {
       const stored = this.providers.get(providerId);
@@ -293,17 +311,20 @@ export class AnimusKernel {
       url = baseURL || stored.baseURL;
       key = apiKey || stored.apiKey;
       model = modelId || stored.models[0]?.id;
+      protocol = protocol || stored.api;
     } else if (baseURL) {
       // 新建厂商的草稿：不回退到当前默认厂商的密钥
       url = baseURL;
       key = apiKey || '';
       model = modelId || this.providers.resolve()?.model.id;
+      protocol = protocol || 'openai-completions';
     } else {
       const active = this.providers.resolve();
       if (!active) throw new KernelError('尚未配置可用模型', 409);
       url = active.provider.baseURL;
       key = apiKey || active.provider.apiKey;
       model = modelId || active.model.id;
+      protocol = protocol || active.provider.api;
     }
 
     if (!url) throw new KernelError('缺少 Base URL', 400);
@@ -312,6 +333,7 @@ export class AnimusKernel {
     const client = this._injectedClient || this.clientFactory({
       baseURL: url,
       apiKey: key,
+      api: protocol,
       model,
       temperature: 0,
       maxTokens: 16,

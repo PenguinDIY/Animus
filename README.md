@@ -128,16 +128,19 @@ const kernel = createKernel({
 
 支持：
 
-- 添加任意 **OpenAI Chat Completions** 兼容端点：中转站、公司网关、Ollama、vLLM、其他云厂商。
+- **四种协议**：OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Google Gemini。协议创建后不可更改，换协议请新建厂商。
+- **Provider ID 可修改**：保存时自动迁移默认模型与会话记录里的 `providerId` 引用。
 - 一个厂商下配置多个模型，单选设为默认；顶部模型选择器随时切换。
-- 从 `GET {baseURL}/models` 拉取可用模型并合并到列表；接口不支持时手动填写即可。
+- **拉取后可勾选**：从 `GET {baseURL}/models` 拿到列表后打开可搜索的选择面板，只把勾选的模型并入列表；未出现在列表里的已配置模型会保留。接口不支持时手动填写即可。
+- **按模型开启推理强度**：勾选 off / low / medium / high（可保留接口自定义的级别），内核把选中的级别映射为线上 `reasoning_effort`；顶部「强度」选择器随模型出现，切换后按模型记住。
 - 测试连接：使用表单里的草稿（URL / Key / 模型）或已保存的密钥。
 - 密钥只写入本机，`GET /api/providers` 只返回 `hasKey` 与掩码预览，例如 `user_…8Rn1`；完整密钥永不出现在响应、日志或前端代码里。
-- Provider ID 创建后不可修改（会话记录与默认模型通过它引用厂商）。
+
+![选择要并入的模型](docs/model-picker.png)
 
 配置保存在 `data/providers.json`（git 忽略，POSIX 下 0600）。**首次启动**会用 `.env` 的 `LLM_*` 生成一个「默认厂商」并落盘；之后就以内核注册表为准，改 `.env` 不再覆盖已有配置。想重新用 `.env` 播种，删除 `data/providers.json` 后重启即可。
 
-当前实现只提供 `openai-completions` 协议；协议字段已按 DSH 的 provider 结构保留，后续可扩展 Responses / Anthropic Messages。
+推理强度目前作用于 OpenAI Chat Completions 与 OpenAI Responses；Anthropic / Gemini 的自有思考参数暂未映射。四个适配器都实现相同的 `stream` / `complete` 形状，代码在 [`src/kernel/protocols.js`](src/kernel/protocols.js)。
 
 ## 本地快速验证
 
@@ -204,6 +207,7 @@ Animus/
 │  │  ├─ state.js             # 内在状态
 │  │  ├─ session.js           # 会话持久化
 │  │  ├─ providers.js         # 厂商/模型注册表、密钥掩码、模型发现
+│  │  ├─ protocols.js         # OpenAI Completions / Responses、Anthropic、Gemini 适配器
 │  │  ├─ persona.js           # 默认人格提示词
 │  │  ├─ reflection.js        # 记忆压缩
 │  │  └─ options.js           # 配置默认值与解析
@@ -226,10 +230,10 @@ Animus/
 | `GET` | `/api/health` | 内核与模型状态（不含密钥） |
 | `GET` | `/api/providers` | 厂商列表（密钥仅掩码）与默认模型 |
 | `POST` | `/api/providers` | 新建厂商 |
-| `PATCH` | `/api/providers` | 修改厂商；`apiKey` 留空保持，`clearApiKey` 清除 |
+| `PATCH` | `/api/providers` | 修改厂商；`newId` 改 ID，`apiKey` 留空保持，`clearApiKey` 清除 |
 | `DELETE` | `/api/providers?id=` | 删除厂商 |
-| `POST` | `/api/providers/default` | 切换默认厂商/模型 |
-| `POST` | `/api/providers/test` | 测试连接（可用草稿 URL/Key） |
+| `POST` | `/api/providers/default` | 切换默认厂商/模型，可带 `reasoningEffort` |
+| `POST` | `/api/providers/test` | 测试连接（可用草稿 URL/Key/协议） |
 | `POST` | `/api/providers/models` | 拉取 `GET /models` 列表 |
 | `GET` | `/api/state` | 内在状态 + 最近记忆 |
 | `GET` | `/api/memories?q=&limit=` | 记忆检索 |
@@ -249,7 +253,7 @@ curl -N -X POST http://127.0.0.1:7788/api/chat \
 ## 开发与测试
 
 ```bash
-npm test              # 20 项：内核、厂商注册表、持久化、端到端 SSE
+npm test              # 26 项：内核、厂商注册表、四种协议适配、端到端 SSE
 npm run dev           # 修改后自动重启
 npm run chat          # 终端对话
 npm run example       # 直接用内核，不经 HTTP
@@ -271,7 +275,7 @@ npm run check:secrets # 提交前密钥扫描
 
 - [x] **阶段一 · 唤醒**：大模型 API、流式输出、长期记忆、内在状态、本地部署
 - [x] **阶段二 · 内核化**：内核与 HTTP/面板解耦，注入式配置，可替换模型客户端与人格
-- [x] **阶段三 · 多模型**：自定义厂商、模型发现、连接测试、运行时切换
+- [x] **阶段三 · 多模型**：自定义厂商、四种协议、模型发现与勾选、连接测试、运行时切换、推理强度
 - [ ] **阶段四 · 嵌入**：接入完整智能体项目，作为其记忆与模型层
 - [ ] **阶段五 · 自省**：独立于对话的思考循环，在无人时整理记忆、形成观点
 - [ ] **阶段六 · 生长**：人格参数随经历缓慢漂移，而不是固定提示词

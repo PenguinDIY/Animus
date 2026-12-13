@@ -30,6 +30,10 @@
             <path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
           </svg>
         </button>
+        <label class="effort-switch" id="effort-switch" hidden title="推理强度">
+          <span>强度</span>
+          <select id="effort-select" aria-label="推理强度"></select>
+        </label>
         <button class="icon-btn" id="open-settings" type="button" title="模型设置" aria-label="模型设置">
           <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
             <path
@@ -192,6 +196,23 @@
                 </div>
               </div>
               <div class="model-rows" id="model-rows"></div>
+
+              <div class="model-picker" id="model-picker" hidden>
+                <div class="picker-head">
+                  <div>
+                    <h4>选择要并入的模型</h4>
+                    <small id="picker-summary">—</small>
+                  </div>
+                  <input id="model-search" type="search" placeholder="搜索模型…" autocomplete="off" />
+                </div>
+                <div class="picker-list" id="model-picker-list"></div>
+                <div class="picker-footer">
+                  <button type="button" class="link-btn" id="picker-clear">清空选择</button>
+                  <div class="spacer"></div>
+                  <button type="button" class="ghost-btn" id="picker-cancel">取消</button>
+                  <button type="button" class="primary-btn" id="picker-apply">更新列表</button>
+                </div>
+              </div>
 
               <div class="editor-status" id="provider-status" hidden></div>
               <div class="editor-footer">

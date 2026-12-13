@@ -842,6 +842,33 @@ textarea {
   color: var(--faint);
 }
 
+.effort-switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--faint);
+  font-size: 10.5px;
+}
+
+.effort-switch select {
+  padding: 2px 2px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.effort-switch option {
+  background: #16121f;
+  color: var(--ink);
+}
+
 .model-menu {
   position: absolute;
   top: 62px;
@@ -1180,7 +1207,7 @@ textarea {
 
 .model-row {
   display: grid;
-  grid-template-columns: 24px minmax(0, 1.25fr) minmax(0, 1fr) 92px 26px;
+  grid-template-columns: 24px minmax(0, 1.25fr) minmax(0, 1fr) 82px 40px 24px;
   align-items: center;
   gap: 8px;
 }
@@ -1223,6 +1250,181 @@ textarea {
 .row-remove:hover {
   background: rgba(226, 112, 95, 0.12);
   color: var(--danger);
+}
+
+.row-config {
+  width: 40px;
+  height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.row-config:hover,
+.row-config.active {
+  border-color: rgba(138, 108, 255, 0.35);
+  background: rgba(138, 108, 255, 0.14);
+  color: #b4a4ff;
+}
+
+.model-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 6px 0 10px 32px;
+  padding: 10px 12px;
+  border: 1px solid rgba(138, 108, 255, 0.16);
+  border-radius: 9px;
+  background: rgba(138, 108, 255, 0.04);
+}
+
+.efforts-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.efforts-toggle input {
+  accent-color: var(--amber);
+}
+
+.effort-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.effort-chips[hidden] {
+  display: none !important;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.chip:has(input:checked) {
+  border-color: rgba(240, 164, 91, 0.4);
+  background: var(--amber-soft);
+  color: var(--ink);
+}
+
+.chip input {
+  width: 12px;
+  height: 12px;
+  accent-color: var(--amber);
+}
+
+.model-picker {
+  margin-top: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  background: rgba(8, 7, 12, 0.55);
+}
+
+.picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.picker-head h4 {
+  margin: 0 0 2px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.picker-head small {
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+.picker-head input {
+  width: min(220px, 45%);
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  outline: none;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.picker-head input:focus {
+  border-color: rgba(240, 164, 91, 0.4);
+}
+
+.picker-list {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  max-height: 250px;
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.picker-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.picker-item:hover {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink);
+}
+
+.picker-item input {
+  accent-color: var(--amber);
+}
+
+.picker-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-item small {
+  margin-left: auto;
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.picker-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+}
+
+.picker-footer .spacer {
+  flex: 1;
 }
 
 .editor-status {
@@ -1366,10 +1568,10 @@ textarea {
   }
 
   .model-row {
-    grid-template-columns: 22px minmax(0, 1fr) 26px;
+    grid-template-columns: 22px minmax(0, 1fr) 40px 26px;
     grid-template-areas:
-      "radio id remove"
-      ". name ctx";
+      "radio id config remove"
+      ". name ctx ctx";
   }
 
   .model-row input[type="radio"] {
@@ -1388,8 +1590,20 @@ textarea {
     grid-area: ctx;
   }
 
+  .model-row .row-config {
+    grid-area: config;
+  }
+
   .model-row .row-remove {
     grid-area: remove;
+  }
+
+  .model-advanced {
+    margin-left: 22px;
+  }
+
+  .picker-list {
+    grid-template-columns: 1fr;
   }
 
   .model-switch-main small {

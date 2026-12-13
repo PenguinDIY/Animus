@@ -1,7 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const PROVIDER_PROTOCOLS = ['openai-completions'];
+export const PROVIDER_PROTOCOLS = [
+  'openai-completions',
+  'openai-responses',
+  'anthropic-messages',
+  'google-generative-ai',
+];
 const ID_PATTERN = /^[a-z0-9][a-z0-9-_]{0,39}$/;
 
 export class ProviderError extends Error {
@@ -22,6 +27,47 @@ export function maskKey(key) {
   return `${head}…${tail}`;
 }
 
+function normalizeEfforts(input) {
+  if (input === undefined || input === null || input === false) return null;
+  let entries = [];
+  if (Array.isArray(input)) {
+    entries = input.map((level) => [String(level), String(level).toLowerCase() === 'off' ? null : String(level)]);
+  } else if (typeof input === 'object') {
+    entries = Object.entries(input).map(([level, value]) => [
+      String(level),
+      value === null || value === undefined || value === '' ? null : String(value),
+    ]);
+  } else {
+    throw new ProviderError('推理强度配置格式无效');
+  }
+
+  const efforts = {};
+  for (const [rawLevel, rawValue] of entries) {
+    const level = rawLevel.trim().slice(0, 20);
+    if (!level) continue;
+    if (level === 'off') {
+      efforts.off = rawValue ? rawValue.slice(0, 40) : null;
+    } else {
+      if (!rawValue) throw new ProviderError(`推理级别 ${level} 需要填写发送给接口的值`);
+      efforts[level] = rawValue.slice(0, 40);
+    }
+  }
+  if (!Object.keys(efforts).length) return null;
+  if (Object.keys(efforts).every((level) => level === 'off' && efforts[level] === null)) {
+    throw new ProviderError('推理强度至少需要一个非 off 的级别');
+  }
+  return efforts;
+}
+
+function deriveEffort(model, preferred) {
+  const efforts = model?.reasoningEfforts;
+  if (!efforts) return null;
+  const levels = Object.keys(efforts);
+  if (preferred && levels.includes(preferred)) return preferred;
+  if (levels.includes('off')) return 'off';
+  return levels[0] || null;
+}
+
 function normalizeModel(input) {
   const id = String(input?.id || '').trim();
   if (!id) throw new ProviderError('模型 ID 不能为空');
@@ -32,6 +78,7 @@ function normalizeModel(input) {
     name: String(input?.name || id).trim().slice(0, 120) || id,
     contextWindow: Number.isFinite(contextWindow) && contextWindow > 0 ? Math.floor(contextWindow) : null,
     maxTokens: Number.isFinite(maxTokens) && maxTokens > 0 ? Math.floor(maxTokens) : null,
+    reasoningEfforts: normalizeEfforts(input?.reasoningEfforts),
   };
 }
 
@@ -123,6 +170,7 @@ export class ProviderStore {
             name: model,
             contextWindow: llm.contextWindow || null,
             maxTokens: null,
+            reasoningEfforts: null,
           },
         ],
         createdAt: now,
@@ -184,7 +232,12 @@ export class ProviderStore {
     };
     this.data.providers.push(provider);
     if (!this.data.default || !this.resolve()) {
-      this.data.default = { providerId: id, modelId: provider.models[0].id };
+      const effort = deriveEffort(provider.models[0]);
+      this.data.default = {
+        providerId: id,
+        modelId: provider.models[0].id,
+        ...(effort ? { reasoningEffort: effort } : {}),
+      };
     }
     this.flush();
     return provider;
@@ -211,12 +264,34 @@ export class ProviderStore {
       provider.apiKey = patch.apiKey.trim();
     }
 
+    if (patch.newId !== undefined && patch.newId !== id) {
+      const newId = String(patch.newId).trim().toLowerCase();
+      if (!ID_PATTERN.test(newId)) {
+        throw new ProviderError('Provider ID 只能包含小写字母、数字、- 和 _，且以字母或数字开头');
+      }
+      if (this.get(newId)) throw new ProviderError(`Provider ID 已存在：${newId}`);
+      const oldId = provider.id;
+      provider.id = newId;
+      if (this.data.default?.providerId === oldId) this.data.default.providerId = newId;
+    }
+
     provider.updatedAt = this.clock();
 
     const current = this.data.default;
-    if (!current || current.providerId === id) {
-      if (!provider.models.some((model) => model.id === current?.modelId)) {
-        this.data.default = { providerId: id, modelId: provider.models[0].id };
+    if (current && current.providerId === provider.id) {
+      const model = provider.models.find((item) => item.id === current.modelId);
+      if (!model) {
+        const next = provider.models[0];
+        const effort = deriveEffort(next);
+        this.data.default = {
+          providerId: provider.id,
+          modelId: next.id,
+          ...(effort ? { reasoningEffort: effort } : {}),
+        };
+      } else {
+        const effort = deriveEffort(model, current.reasoningEffort);
+        if (effort) this.data.default.reasoningEffort = effort;
+        else delete this.data.default.reasoningEffort;
       }
     }
     this.flush();
@@ -229,26 +304,48 @@ export class ProviderStore {
     this.data.providers.splice(index, 1);
     if (this.data.default?.providerId === id) {
       const next = this.data.providers[0];
-      this.data.default = next ? { providerId: next.id, modelId: next.models[0]?.id || null } : null;
+      if (next) {
+        const effort = deriveEffort(next.models[0]);
+        this.data.default = {
+          providerId: next.id,
+          modelId: next.models[0]?.id || null,
+          ...(effort ? { reasoningEffort: effort } : {}),
+        };
+      } else {
+        this.data.default = null;
+      }
     }
     this.flush();
   }
 
-  setDefault(providerId, modelId) {
+  setDefault(providerId, modelId, reasoningEffort) {
     const provider = this.get(providerId);
     if (!provider) throw new ProviderError('厂商不存在', 404);
-    if (!provider.models.some((model) => model.id === modelId)) {
-      throw new ProviderError('该厂商下没有这个模型', 404);
+    const model = provider.models.find((item) => item.id === modelId);
+    if (!model) throw new ProviderError('该厂商下没有这个模型', 404);
+
+    let effort = deriveEffort(model, reasoningEffort);
+    if (reasoningEffort !== undefined && reasoningEffort !== null && reasoningEffort !== '') {
+      const levels = model.reasoningEfforts ? Object.keys(model.reasoningEfforts) : [];
+      if (!levels.includes(reasoningEffort)) {
+        throw new ProviderError('该模型不支持这个推理强度', 404);
+      }
+      effort = reasoningEffort;
     }
-    this.data.default = { providerId, modelId };
+
+    this.data.default = {
+      providerId,
+      modelId,
+      ...(effort ? { reasoningEffort: effort } : {}),
+    };
     this.flush();
     return this.data.default;
   }
 
   /**
-   * 解析本轮使用的厂商与模型。未指定时使用默认；默认失效时回退到第一个可用模型。
+   * 解析本轮使用的厂商、模型与推理强度。未指定时使用默认；默认失效时回退到第一个可用模型。
    */
-  resolve({ providerId, modelId } = {}) {
+  resolve({ providerId, modelId, reasoningEffort } = {}) {
     let provider = providerId ? this.get(providerId) : null;
     if (providerId && !provider) throw new ProviderError('厂商不存在', 404);
 
@@ -264,7 +361,19 @@ export class ProviderStore {
       model = provider.models.find((item) => item.id === this.data.default.modelId);
     }
     if (!model) model = provider.models[0];
-    return { provider, model };
+
+    const levels = model.reasoningEfforts ? Object.keys(model.reasoningEfforts) : [];
+    let effort = null;
+    if (reasoningEffort !== undefined && reasoningEffort !== null && reasoningEffort !== '') {
+      if (!levels.includes(reasoningEffort)) throw new ProviderError('该模型不支持这个推理强度', 404);
+      effort = reasoningEffort;
+    } else if (this.data.default && this.data.default.providerId === provider.id && this.data.default.modelId === model.id) {
+      effort = deriveEffort(model, this.data.default.reasoningEffort);
+    } else {
+      effort = deriveEffort(model);
+    }
+
+    return { provider, model, reasoningEffort: effort };
   }
 
   /** 用 OpenAI 兼容的 GET /models 拉取可用模型列表。 */

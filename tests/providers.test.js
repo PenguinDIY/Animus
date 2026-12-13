@@ -77,7 +77,10 @@ test('切换默认模型、解析回退与删除厂商', () => {
   });
 
   store.setDefault('second', 's-2');
-  assert.deepEqual(store.resolve(), { provider: store.get('second'), model: store.get('second').models[1] });
+  const resolved = store.resolve();
+  assert.equal(resolved.provider.id, 'second');
+  assert.equal(resolved.model.id, 's-2');
+  assert.equal(resolved.reasoningEffort, null);
 
   // 指定厂商但未指定模型时使用该厂商的第一个模型
   assert.equal(store.resolve({ providerId: 'default' }).model.id, seed.model);
@@ -95,6 +98,36 @@ test('密码掩码只保留少量字符', () => {
   assert.ok(masked.startsWith('key-a'));
   assert.ok(masked.endsWith('wxyz'));
   assert.ok(!masked.includes('ghijklmnop'));
+});
+
+test('推理强度与 Provider ID 重命名', () => {
+  const dir = tempDir();
+  const store = new ProviderStore({ dir, seed });
+  store.create({
+    id: 'reasoner',
+    name: '推理厂商',
+    baseURL: 'https://reasoner.example/v1',
+    models: [
+      {
+        id: 'm1',
+        reasoningEfforts: { off: null, low: 'low', high: 'high' },
+      },
+    ],
+  });
+
+  store.setDefault('reasoner', 'm1', 'high');
+  assert.equal(store.resolve().reasoningEffort, 'high');
+  assert.equal(store.rawDefault.reasoningEffort, 'high');
+  assert.throws(() => store.setDefault('reasoner', 'm1', 'minimal'), ProviderError);
+
+  store.update('reasoner', { newId: 'renamed-provider' });
+  assert.equal(store.get('renamed-provider')?.id, 'renamed-provider');
+  assert.equal(store.get('reasoner'), undefined);
+  assert.equal(store.rawDefault.providerId, 'renamed-provider');
+  assert.equal(store.resolve().provider.id, 'renamed-provider');
+
+  assert.throws(() => store.update('default', { newId: 'renamed-provider' }), ProviderError);
+  assert.throws(() => store.update('default', { newId: 'BAD ID' }), ProviderError);
 });
 
 test('discoverModels 读取 OpenAI 兼容的 /models', async (t) => {

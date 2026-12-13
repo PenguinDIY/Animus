@@ -96,6 +96,22 @@ export class SessionStore {
     return removed;
   }
 
+  /** 厂商 ID 变更后，迁移历史消息里的引用。 */
+  renameProvider(oldId, newId) {
+    let changed = false;
+    for (const session of this.sessions.values()) {
+      for (const message of session.messages) {
+        if (message.providerId === oldId) {
+          message.providerId = newId;
+          changed = true;
+        }
+      }
+      if (changed) session.updatedAt = this.clock();
+    }
+    if (changed) this._scheduleSave();
+    return changed;
+  }
+
   list() {
     return [...this.sessions.values()]
       .sort((a, b) => b.updatedAt - a.updatedAt)

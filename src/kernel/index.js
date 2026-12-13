@@ -11,4 +11,5 @@ export {
   PROVIDER_PROTOCOLS,
 } from './providers.js';
 export { buildSystemPrompt } from './persona.js';
+export { createProtocolClient, OpenAIResponsesClient, AnthropicClient, GeminiClient } from './protocols.js';
 export { resolveOptions, DEFAULT_OPTIONS, DEFAULT_IDENTITY, KERNEL_VERSION } from './options.js';

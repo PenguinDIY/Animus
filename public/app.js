@@ -10,6 +10,8 @@ const els = {
   activeModel: $('#active-model'),
   activeProvider: $('#active-provider'),
   modelMenu: $('#model-menu'),
+  effortSwitch: $('#effort-switch'),
+  effortSelect: $('#effort-select'),
   openSettings: $('#open-settings'),
   mood: $('#mood'),
   turns: $('#turns'),
@@ -33,6 +35,13 @@ const els = {
   pKeyHint: $('#p-key-hint'),
   clearKey: $('#clear-key'),
   modelRows: $('#model-rows'),
+  modelPicker: $('#model-picker'),
+  pickerList: $('#model-picker-list'),
+  pickerSummary: $('#picker-summary'),
+  pickerSearch: $('#model-search'),
+  pickerClear: $('#picker-clear'),
+  pickerCancel: $('#picker-cancel'),
+  pickerApply: $('#picker-apply'),
   fetchModels: $('#fetch-models'),
   addModelRow: $('#add-model-row'),
   providerStatus: $('#provider-status'),
@@ -44,11 +53,24 @@ const els = {
 const SESSION_KEY = 'animus.session';
 const PROTOCOL_LABELS = {
   'openai-completions': 'OpenAI Chat Completions',
+  'openai-responses': 'OpenAI Responses',
+  'anthropic-messages': 'Anthropic Messages',
+  'google-generative-ai': 'Google Gemini',
+};
+const EFFORT_LABELS = {
+  off: '关',
+  minimal: '极低',
+  low: '低',
+  medium: '中',
+  high: '高',
+  max: '最大',
+  xhigh: '极高',
 };
 
 let sessionId = localStorage.getItem(SESSION_KEY) || null;
 let streaming = false;
 let toastTimer = null;
+let lastHealth = null;
 
 const settings = {
   providers: [],
@@ -59,6 +81,7 @@ const settings = {
   dirty: false,
   clearKey: false,
   defaultTouched: false,
+  picker: null,
 };
 
 /* ---------------- 基础工具 ---------------- */
@@ -418,11 +441,69 @@ async function send(text) {
 
 function updateModelSwitcher(health) {
   if (!health) return;
+  lastHealth = health;
   els.activeModel.textContent = health.model || '未配置模型';
   els.activeProvider.textContent = health.providerName
     ? `${health.providerName}${health.provider ? ' · ' + health.provider : ''}`
     : '';
   els.modelSwitch.title = `${health.providerName || ''} ${health.model || ''}`.trim();
+  renderEffortControl();
+}
+
+function activeModelEntry() {
+  const providerId = lastHealth?.provider || settings.default?.providerId;
+  const modelId = lastHealth?.model || settings.default?.modelId;
+  const provider = settings.providers.find((item) => item.id === providerId);
+  const model = provider?.models.find((item) => item.id === modelId);
+  return { provider, model };
+}
+
+function renderEffortControl() {
+  const { provider, model } = activeModelEntry();
+  const supported = provider?.api === 'openai-completions' || provider?.api === 'openai-responses';
+  const levels = supported && model?.reasoningEfforts ? Object.keys(model.reasoningEfforts) : [];
+  if (!levels.length) {
+    els.effortSwitch.hidden = true;
+    return;
+  }
+  const selected = lastHealth?.reasoningEffort && levels.includes(lastHealth.reasoningEffort)
+    ? lastHealth.reasoningEffort
+    : levels.includes('off')
+      ? 'off'
+      : levels[0];
+  els.effortSelect.innerHTML = levels
+    .map(
+      (level) =>
+        `<option value="${escapeHtml(level)}" ${level === selected ? 'selected' : ''}>${escapeHtml(
+          EFFORT_LABELS[level] || level,
+        )}</option>`,
+    )
+    .join('');
+  els.effortSwitch.hidden = false;
+}
+
+async function changeReasoningEffort(level) {
+  const { provider, model } = activeModelEntry();
+  if (!provider || !model) return;
+  try {
+    const res = await fetch('/api/providers/default', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        providerId: provider.id,
+        modelId: model.id,
+        reasoningEffort: level,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '切换失败');
+    settings.default = data.default;
+    updateModelSwitcher(data.health);
+    renderModelMenu();
+  } catch (err) {
+    showToast(err.message);
+    renderEffortControl();
+  }
 }
 
 function closeModelMenu() {
@@ -488,6 +569,7 @@ async function loadProviders() {
     fillProtocols();
     renderProviderItems();
     renderModelMenu();
+    renderEffortControl();
   } catch {
     /* ignore */
   }
@@ -527,13 +609,36 @@ function markDirty() {
 }
 
 function modelRowHtml(model, checked) {
+  const efforts = model?.reasoningEfforts || null;
+  const levels = efforts ? Object.keys(efforts) : [];
+  const enabled = levels.length > 0;
+  const allLevels = ['off', 'low', 'medium', 'high', 'max'];
+  for (const level of levels) if (!allLevels.includes(level)) allLevels.push(level);
+  const chips = allLevels
+    .map(
+      (level) => `<label class="chip"><input type="checkbox" class="effort-chip" value="${escapeHtml(
+        level,
+      )}" ${levels.includes(level) ? 'checked' : ''} />${escapeHtml(EFFORT_LABELS[level] || level)}</label>`,
+    )
+    .join('');
+
   return `
-    <div class="model-row">
-      <input type="radio" name="default-model" ${checked ? 'checked' : ''} aria-label="设为默认模型" />
-      <input class="m-id" type="text" placeholder="模型 ID" value="${escapeHtml(model?.id || '')}" spellcheck="false" />
-      <input class="m-name" type="text" placeholder="显示名（可选）" value="${escapeHtml(model?.name || '')}" />
-      <input class="m-ctx" type="number" min="1" placeholder="上下文" value="${model?.contextWindow || ''}" />
-      <button type="button" class="row-remove" title="删除模型">×</button>
+    <div class="model-item">
+      <div class="model-row">
+        <input type="radio" name="default-model" ${checked ? 'checked' : ''} aria-label="设为默认模型" />
+        <input class="m-id" type="text" placeholder="模型 ID" value="${escapeHtml(model?.id || '')}" spellcheck="false" />
+        <input class="m-name" type="text" placeholder="显示名（可选）" value="${escapeHtml(model?.name || '')}" />
+        <input class="m-ctx" type="number" min="1" placeholder="上下文" value="${model?.contextWindow || ''}" />
+        <button type="button" class="row-config" title="推理强度" aria-label="推理强度">推理</button>
+        <button type="button" class="row-remove" title="删除模型">×</button>
+      </div>
+      <div class="model-advanced" hidden>
+        <label class="efforts-toggle">
+          <input type="checkbox" class="m-efforts-enabled" ${enabled ? 'checked' : ''} />
+          启用推理强度（OpenAI 兼容 / Responses 生效）
+        </label>
+        <div class="effort-chips" ${enabled ? '' : 'hidden'}>${chips}</div>
+      </div>
     </div>`;
 }
 
@@ -560,15 +665,18 @@ function selectProvider(id) {
   els.editorFields.hidden = false;
   els.pName.value = provider.name;
   els.pId.value = provider.id;
-  els.pId.disabled = true;
-  els.pIdHint.textContent = '创建后不可修改';
+  els.pId.disabled = false;
+  els.pIdHint.textContent = `当前 ID：${provider.id}；修改后默认模型与会话引用会自动迁移。`;
   els.pBaseurl.value = provider.baseURL;
   els.pProtocol.value = provider.api;
+  els.pProtocol.disabled = true;
+  els.pProtocol.title = '协议创建后不可修改，如需更换请新建厂商';
   els.pKey.value = '';
   els.pKey.placeholder = provider.hasKey ? `已保存 ${provider.keyPreview}，留空保持不变` : '输入 API Key';
   els.pKeyHint.textContent = provider.hasKey ? '密钥只保存在本机，接口只返回掩码。' : '尚未保存密钥。';
   els.clearKey.hidden = !provider.hasKey;
   els.deleteProvider.hidden = false;
+  closeModelPicker();
 
   const defaultId =
     settings.default?.providerId === provider.id ? settings.default.modelId : provider.models[0]?.id;
@@ -591,14 +699,17 @@ function newProvider() {
   els.pName.value = '';
   els.pId.value = '';
   els.pId.disabled = false;
-  els.pIdHint.textContent = '留空将根据名称自动生成；创建后不可修改';
+  els.pIdHint.textContent = '留空将根据名称自动生成；创建后仍可修改。';
   els.pBaseurl.value = '';
   els.pProtocol.value = settings.protocols[0] || 'openai-completions';
+  els.pProtocol.disabled = false;
+  els.pProtocol.title = '选择该厂商的 API 协议';
   els.pKey.value = '';
   els.pKey.placeholder = '输入 API Key';
   els.pKeyHint.textContent = '密钥只保存在本机，接口只返回掩码。';
   els.clearKey.hidden = true;
   els.deleteProvider.hidden = true;
+  closeModelPicker();
   renderModelRows([{ id: '', name: '' }], null);
   setProviderStatus('');
   renderProviderItems();
@@ -606,24 +717,36 @@ function newProvider() {
 }
 
 function collectModels() {
-  return [...els.modelRows.querySelectorAll('.model-row')]
-    .map((row) => {
+  return [...els.modelRows.querySelectorAll('.model-item')]
+    .map((item) => {
+      const row = item.querySelector('.model-row');
       const id = row.querySelector('.m-id').value.trim();
       const name = row.querySelector('.m-name').value.trim();
       const contextWindow = Number(row.querySelector('.m-ctx').value);
+      const enabled = item.querySelector('.m-efforts-enabled').checked;
+      let reasoningEfforts = null;
+      if (enabled) {
+        const levels = [...item.querySelectorAll('.effort-chip:checked')].map((chip) => chip.value);
+        reasoningEfforts = {};
+        for (const level of levels) reasoningEfforts[level] = level === 'off' ? null : level;
+        if (!Object.keys(reasoningEfforts).length) {
+          reasoningEfforts = { off: null, low: 'low', medium: 'medium', high: 'high' };
+        }
+      }
       return {
         id,
         name: name || id,
         contextWindow: Number.isFinite(contextWindow) && contextWindow > 0 ? contextWindow : null,
+        reasoningEfforts,
       };
     })
     .filter((model) => model.id);
 }
 
 function selectedModelId() {
-  const rows = [...els.modelRows.querySelectorAll('.model-row')];
-  const checked = rows.find((row) => row.querySelector('input[type="radio"]').checked);
-  const target = checked || rows[0];
+  const items = [...els.modelRows.querySelectorAll('.model-item')];
+  const checked = items.find((item) => item.querySelector('input[type="radio"]').checked);
+  const target = checked || items[0];
   return target?.querySelector('.m-id').value.trim() || '';
 }
 
@@ -643,6 +766,8 @@ async function saveProvider(event) {
     if (id) payload.id = id;
     if (els.pKey.value.trim()) payload.apiKey = els.pKey.value.trim();
   } else {
+    const newId = els.pId.value.trim();
+    if (newId && newId !== settings.editingId) payload.newId = newId;
     if (els.pKey.value.trim()) payload.apiKey = els.pKey.value.trim();
     if (settings.clearKey) payload.clearApiKey = true;
   }
@@ -719,6 +844,7 @@ async function testProviderAction() {
       baseURL: els.pBaseurl.value.trim(),
       modelId,
     };
+    if (settings.creating) payload.api = els.pProtocol.value;
     if (settings.editingId) payload.providerId = settings.editingId;
     if (els.pKey.value.trim()) payload.apiKey = els.pKey.value.trim();
     const res = await fetch('/api/providers/test', {
@@ -734,6 +860,46 @@ async function testProviderAction() {
   } finally {
     els.testProvider.disabled = false;
   }
+}
+
+function closeModelPicker() {
+  els.modelPicker.hidden = true;
+  settings.picker = null;
+  els.pickerSearch.value = '';
+}
+
+function openModelPicker(models) {
+  const existing = new Set(collectModels().map((model) => model.id));
+  settings.picker = {
+    models,
+    selected: new Set(models.filter((model) => existing.has(model.id)).map((model) => model.id)),
+    existing,
+  };
+  els.modelPicker.hidden = false;
+  els.pickerSearch.value = '';
+  renderModelPicker('');
+}
+
+function renderModelPicker(filter) {
+  const picker = settings.picker;
+  if (!picker) return;
+  const query = String(filter || '').trim().toLowerCase();
+  const list = picker.models.filter(
+    (model) =>
+      !query || model.id.toLowerCase().includes(query) || String(model.name || '').toLowerCase().includes(query),
+  );
+  els.pickerSummary.textContent = `${picker.selected.size} / ${picker.models.length} 已选 · 取消勾选会从列表移除`;
+  els.pickerList.innerHTML =
+    list
+      .map(
+        (model) => `
+          <label class="picker-item">
+            <input type="checkbox" data-id="${escapeHtml(model.id)}" ${picker.selected.has(model.id) ? 'checked' : ''} />
+            <span>${escapeHtml(model.name || model.id)}</span>
+            <small>${escapeHtml(model.id)}</small>
+          </label>`,
+      )
+      .join('') || '<p class="provider-empty">没有匹配的模型</p>';
 }
 
 async function fetchProviderModels() {
@@ -752,14 +918,8 @@ async function fetchProviderModels() {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || '拉取失败');
 
-    const existing = new Set(collectModels().map((model) => model.id));
-    const defaultId = selectedModelId();
-    const merged = collectModels();
-    for (const model of data.models) {
-      if (!existing.has(model.id)) merged.push(model);
-    }
-    renderModelRows(merged, defaultId || merged[0]?.id);
-    setProviderStatus(`发现 ${data.models.length} 个模型，已合并到列表；保存后生效。`, 'ok');
+    openModelPicker(data.models);
+    setProviderStatus(`找到 ${data.models.length} 个模型，请勾选后点「更新列表」。`, 'ok');
   } catch (err) {
     setProviderStatus(`${err.message}。可以手动填写模型 ID。`, 'err');
   } finally {
@@ -858,7 +1018,8 @@ document.addEventListener('click', (event) => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
-  if (!els.modelMenu.hidden) closeModelMenu();
+  if (settings.picker) closeModelPicker();
+  else if (!els.modelMenu.hidden) closeModelMenu();
   else if (!els.settingsModal.hidden) closeSettings();
 });
 
@@ -893,12 +1054,78 @@ els.addModelRow.addEventListener('click', () => {
 });
 
 els.modelRows.addEventListener('click', (event) => {
+  const config = event.target.closest('.row-config');
+  if (config) {
+    const advanced = config.closest('.model-item').querySelector('.model-advanced');
+    advanced.hidden = !advanced.hidden;
+    config.classList.toggle('active', !advanced.hidden);
+    return;
+  }
   const remove = event.target.closest('.row-remove');
   if (!remove) return;
-  const rows = els.modelRows.querySelectorAll('.model-row');
-  if (rows.length <= 1) return setProviderStatus('至少保留一个模型', 'err');
-  remove.closest('.model-row').remove();
+  const items = els.modelRows.querySelectorAll('.model-item');
+  if (items.length <= 1) return setProviderStatus('至少保留一个模型', 'err');
+  remove.closest('.model-item').remove();
   markDirty();
+});
+
+els.modelRows.addEventListener('change', (event) => {
+  if (!event.target.matches('.m-efforts-enabled')) return;
+  const item = event.target.closest('.model-item');
+  const chips = item.querySelector('.effort-chips');
+  chips.hidden = !event.target.checked;
+  if (event.target.checked && !item.querySelector('.effort-chip:checked')) {
+    for (const level of ['off', 'low', 'medium', 'high']) {
+      const chip = item.querySelector(`.effort-chip[value="${level}"]`);
+      if (chip) chip.checked = true;
+    }
+  }
+});
+
+els.pickerSearch.addEventListener('input', () => renderModelPicker(els.pickerSearch.value));
+
+els.pickerList.addEventListener('change', (event) => {
+  const checkbox = event.target.closest('input[type="checkbox"]');
+  if (!checkbox || !settings.picker) return;
+  if (checkbox.checked) settings.picker.selected.add(checkbox.dataset.id);
+  else settings.picker.selected.delete(checkbox.dataset.id);
+  els.pickerSummary.textContent = `${settings.picker.selected.size} / ${settings.picker.models.length} 已选 · 取消勾选会从列表移除`;
+});
+
+els.pickerClear.addEventListener('click', () => {
+  if (!settings.picker) return;
+  settings.picker.selected.clear();
+  renderModelPicker(els.pickerSearch.value);
+});
+
+els.pickerCancel.addEventListener('click', () => {
+  closeModelPicker();
+  setProviderStatus('已取消导入，模型列表未变。');
+});
+
+els.pickerApply.addEventListener('click', () => {
+  const picker = settings.picker;
+  if (!picker) return;
+  const chosen = selectedModelId();
+  const discovered = new Set(picker.models.map((model) => model.id));
+  const kept = collectModels().filter((model) => !discovered.has(model.id));
+  const added = picker.models.filter((model) => picker.selected.has(model.id));
+  const merged = [...kept, ...added];
+  if (!merged.length) {
+    setProviderStatus('至少保留一个模型', 'err');
+    return;
+  }
+  renderModelRows(merged, chosen || merged[0]?.id);
+  markDirty();
+  setProviderStatus(
+    `已并入 ${added.length} 个模型，保留 ${kept.length} 个未列出的已配置模型。保存后生效。`,
+    'ok',
+  );
+  closeModelPicker();
+});
+
+els.effortSelect.addEventListener('change', () => {
+  changeReasoningEffort(els.effortSelect.value);
 });
 
 els.deleteProvider.addEventListener('click', deleteProviderAction);

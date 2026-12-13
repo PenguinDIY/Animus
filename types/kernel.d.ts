@@ -58,6 +58,7 @@ export interface SessionMessage {
   reasoning?: string;
   providerId?: string | null;
   modelId?: string | null;
+  reasoningEffort?: string | null;
 }
 
 export interface Session {
@@ -80,6 +81,8 @@ export interface ProviderModel {
   name: string;
   contextWindow: number | null;
   maxTokens: number | null;
+  /** 例如 { off: null, low: "low", high: "high" }；null 表示未声明推理强度 */
+  reasoningEfforts: Record<string, string | null> | null;
 }
 
 export interface Provider {
@@ -102,6 +105,7 @@ export interface PublicProvider extends Omit<Provider, 'apiKey'> {
 export interface ProviderDefault {
   providerId: string;
   modelId: string;
+  reasoningEffort?: string;
 }
 
 export interface ProviderInput {
@@ -160,6 +164,7 @@ export type KernelEvent =
       providerName: string;
       modelId: string;
       model: string;
+      reasoningEffort: string | null;
       recalled: Array<Pick<MemoryEpisode, 'id' | 'summary' | 'ts'> & { score?: number }>;
     }
   | { type: 'reasoning'; text: string }
@@ -183,12 +188,14 @@ export interface ChatParams {
   /** 仅覆盖本轮使用的厂商，不改变全局默认 */
   providerId?: string;
   modelId?: string;
+  reasoningEffort?: string;
 }
 
 export interface ChatResult {
   sessionId: string;
   providerId: string;
   modelId: string;
+  reasoningEffort: string | null;
   content: string;
   reasoning: string;
   usage: Record<string, unknown> | null;
@@ -208,6 +215,7 @@ export interface KernelHealth {
   provider: string | null;
   providerName: string;
   model: string;
+  reasoningEffort: string | null;
   baseURL: string;
   providerHost: string;
   hasKey: boolean;
@@ -243,7 +251,7 @@ export interface KernelOptions {
   /** 所有厂商共用一个客户端，主要用于测试 */
   llmClient?: LLMClientLike;
   /** 按厂商配置创建客户端 */
-  clientFactory?: (config: LLMOptions & { model: string; api?: string }) => LLMClientLike;
+  clientFactory?: (config: LLMOptions & { model: string; api?: string; reasoningEffort?: string | null }) => LLMClientLike;
   clock?: () => number;
   logger?: Partial<Console>;
 }
@@ -307,7 +315,7 @@ export declare class ProviderStore {
   list(): Provider[];
   get(id: string): Provider | undefined;
   create(input: ProviderInput): Provider;
-  update(id: string, patch: Partial<ProviderInput> & { clearApiKey?: boolean }): Provider;
+  update(id: string, patch: Partial<ProviderInput> & { newId?: string; clearApiKey?: boolean }): Provider;
   remove(id: string): void;
   setDefault(providerId: string, modelId: string): ProviderDefault;
   resolve(options?: { providerId?: string; modelId?: string }): { provider: Provider; model: ProviderModel } | null;
@@ -324,6 +332,10 @@ export declare function publicProvider(provider: Provider): PublicProvider;
 export declare function maskKey(key: string): string;
 export declare const PROVIDER_PROTOCOLS: string[];
 
+export declare function createProtocolClient(
+  config: LLMOptions & { api?: string; model: string; reasoningEffort?: string | null },
+): LLMClientLike;
+
 export declare class AnimusKernel {
   constructor(options?: KernelOptions);
   readonly identity: Required<Identity>;
@@ -337,11 +349,13 @@ export declare class AnimusKernel {
   chat(params: ChatParams): Promise<ChatResult>;
   remember(episode?: Partial<MemoryEpisode> & { summary: string }): MemoryEpisode;
   recall(query: string, limit?: number): MemoryEpisode[];
-  setDefaultModel(providerId: string, modelId: string): ProviderDefault;
+  setDefaultModel(providerId: string, modelId: string, reasoningEffort?: string): ProviderDefault;
+  updateProvider(id: string, patch: Partial<ProviderInput> & { newId?: string; clearApiKey?: boolean }): Provider;
   testModel(params: {
     providerId?: string;
     baseURL?: string;
     apiKey?: string;
+    api?: string;
     modelId?: string;
   }): Promise<VerifyResult>;
   discoverModels(params: {

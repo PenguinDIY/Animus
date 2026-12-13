@@ -30,6 +30,8 @@ export class LLMClient {
     this.temperature = options.temperature ?? 0.85;
     this.maxTokens = options.maxTokens ?? 1600;
     this.timeoutMs = options.timeoutMs ?? 120_000;
+    /** 厂商声明的推理强度对应的线上取值；null 表示不发送。 */
+    this.reasoningEffort = options.reasoningEffort ?? null;
     this.fetchImpl = options.fetch || globalThis.fetch;
   }
 
@@ -99,6 +101,7 @@ export class LLMClient {
           temperature: options.temperature ?? this.temperature,
           max_tokens: options.maxTokens ?? this.maxTokens,
           stream: true,
+          ...(this.reasoningEffort ? { reasoning_effort: this.reasoningEffort } : {}),
         }),
       });
     } catch (err) {
@@ -189,6 +192,7 @@ export class LLMClient {
           temperature: options.temperature ?? 0.3,
           max_tokens: options.maxTokens ?? 300,
           stream: false,
+          ...(this.reasoningEffort ? { reasoning_effort: this.reasoningEffort } : {}),
         }),
       });
     } catch (err) {

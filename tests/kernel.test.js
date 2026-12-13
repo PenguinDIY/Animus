@@ -175,3 +175,48 @@ test('运行时可切换厂商与模型，并可单次覆盖', async () => {
   kernel.close();
 });
 
+test('推理强度写入客户端配置，Provider ID 变更会迁移会话引用', async () => {
+  const configs = [];
+  const clientFactory = (config) => {
+    configs.push(config);
+    return {
+      model: config.model,
+      baseURL: config.baseURL,
+      hasKey: true,
+      async stream(messages, options = {}) {
+        options.onContent?.('好');
+        return { content: '好', reasoning: '', usage: null, finishReason: 'stop', model: config.model };
+      },
+      async complete() {
+        return { content: '{"summary":"ok","keywords":[],"salience":0.5}', usage: null, model: config.model };
+      },
+    };
+  };
+
+  const kernel = createKernel({
+    dataDir: tempDir(),
+    llm: { baseURL: 'https://a.example/v1', apiKey: 'key-a', model: 'model-a' },
+    clientFactory,
+    reflection: false,
+  });
+  kernel.providers.create({
+    id: 'reasoner',
+    name: '推理厂商',
+    baseURL: 'https://r.example/v1',
+    apiKey: 'key-r',
+    models: [{ id: 'r-model', reasoningEfforts: { off: null, low: 'low', high: 'high' } }],
+  });
+  kernel.setDefaultModel('reasoner', 'r-model', 'high');
+
+  const result = await kernel.chat({ message: '你好' });
+  assert.equal(result.reasoningEffort, 'high');
+  assert.equal(configs.at(-1).reasoningEffort, 'high');
+  assert.equal(configs.at(-1).api, 'openai-completions');
+
+  kernel.updateProvider('reasoner', { newId: 'reasoner-renamed' });
+  assert.equal(kernel.health().provider, 'reasoner-renamed');
+  const session = kernel.sessions.get(result.sessionId);
+  assert.ok(session.messages.every((message) => !message.providerId || message.providerId === 'reasoner-renamed'));
+  kernel.close();
+});
+

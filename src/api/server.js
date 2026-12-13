@@ -128,7 +128,7 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
       if (req.method === 'PATCH' && pathname === '/api/providers') {
         const body = await readJson(req);
         const { id, ...patch } = body;
-        const provider = kernel.providers.update(String(id || ''), patch);
+        const provider = kernel.updateProvider(String(id || ''), patch);
         json(res, 200, {
           provider: publicProvider(provider),
           default: kernel.providers.rawDefault,
@@ -145,7 +145,11 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
 
       if (req.method === 'POST' && pathname === '/api/providers/default') {
         const body = await readJson(req);
-        const def = kernel.setDefaultModel(String(body.providerId || ''), String(body.modelId || ''));
+        const def = kernel.setDefaultModel(
+          String(body.providerId || ''),
+          String(body.modelId || ''),
+          body.reasoningEffort ? String(body.reasoningEffort) : undefined,
+        );
         json(res, 200, { default: def, health: kernel.health() });
         return;
       }
@@ -156,6 +160,7 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
           providerId: body.providerId ? String(body.providerId) : undefined,
           baseURL: body.baseURL ? String(body.baseURL) : undefined,
           apiKey: body.apiKey ? String(body.apiKey) : undefined,
+          api: body.api ? String(body.api) : undefined,
           modelId: body.modelId ? String(body.modelId) : undefined,
         });
         json(res, 200, result);
@@ -215,6 +220,7 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
               reasoning: message.reasoning || '',
               providerId: message.providerId || null,
               modelId: message.modelId || null,
+              reasoningEffort: message.reasoningEffort || null,
             })),
           },
         });
@@ -264,6 +270,7 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
                     providerName: event.providerName,
                     modelId: event.modelId,
                     model: event.model,
+                    reasoningEffort: event.reasoningEffort,
                     recalled: event.recalled,
                   });
                   break;
