@@ -23,6 +23,10 @@ const els = {
   sleep: $('#sleep'),
   sleepHint: $('#sleep-hint'),
   reset: $('#reset'),
+  restore: $('#restore'),
+  restoreModal: $('#restore-modal'),
+  restoreInput: $('#restore-input'),
+  restoreConfirm: $('#restore-confirm'),
   settingsModal: $('#settings-modal'),
   settingsModels: $('#settings-models'),
   settingsPersona: $('#settings-persona'),
@@ -1115,6 +1119,42 @@ async function putToSleep() {
   }
 }
 
+/* ---------------- 还原 ---------------- */
+
+function openRestore() {
+  if (sleeping) {
+    showToast('Animus 正在睡觉，等它醒来再还原。');
+    return;
+  }
+  els.restoreInput.value = '';
+  els.restoreConfirm.disabled = true;
+  els.restoreModal.hidden = false;
+  els.restoreInput.focus();
+}
+
+function closeRestore() {
+  els.restoreModal.hidden = true;
+}
+
+async function executeRestore() {
+  els.restoreConfirm.disabled = true;
+  try {
+    const res = await fetch('/api/restore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirm: 'CLEAR' }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '还原失败');
+    localStorage.removeItem(SESSION_KEY);
+    sessionId = null;
+    location.reload();
+  } catch (err) {
+    showToast(err.message || '还原失败');
+    els.restoreConfirm.disabled = false;
+  }
+}
+
 /* ---------------- 事件绑定 ---------------- */
 
 els.composer.addEventListener('submit', (event) => {
@@ -1143,6 +1183,15 @@ for (const button of document.querySelectorAll('.suggestion')) {
 
 els.refreshMemory.addEventListener('click', refreshMemories);
 els.sleep.addEventListener('click', putToSleep);
+
+els.restore.addEventListener('click', openRestore);
+els.restoreInput.addEventListener('input', () => {
+  els.restoreConfirm.disabled = els.restoreInput.value.trim() !== '清除';
+});
+els.restoreConfirm.addEventListener('click', executeRestore);
+els.restoreModal.addEventListener('click', (event) => {
+  if (event.target.closest('[data-close-restore]')) closeRestore();
+});
 
 els.reset.addEventListener('click', async () => {
   if (streaming) return;
@@ -1190,7 +1239,8 @@ document.addEventListener('click', (event) => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
-  if (settings.picker) closeModelPicker();
+  if (!els.restoreModal.hidden) closeRestore();
+  else if (settings.picker) closeModelPicker();
   else if (!els.modelMenu.hidden) closeModelMenu();
   else if (!els.settingsModal.hidden) closeSettings();
 });

@@ -209,6 +209,35 @@ test('记忆整理失败时仍会恢复能量，并保留待整理记忆', async
   kernel.close();
 });
 
+test('restore 清空记忆、会话与状态，但保留人格和厂商', () => {
+  const dir = tempDir();
+  const kernel = createKernel({ dataDir: dir, llmClient: new FakeLLM(), reflection: false });
+  kernel.remember({ summary: '这条记忆会被清除' });
+  const session = kernel.sessions.ensure();
+  kernel.sessions.append(session, 'user', '一段会被清除的对话');
+  kernel.updatePersona({ name: '保留的名字', tagline: '保留的标语' });
+
+  const result = kernel.restore();
+  assert.equal(result.cleared.memories, 1);
+  assert.equal(result.cleared.sessions, 1);
+  assert.equal(kernel.memory.size, 0);
+  assert.equal(kernel.sessions.list().length, 0);
+  assert.equal(result.state.turns, 0);
+  assert.equal(result.state.energy, 0.7);
+  assert.equal(result.state.sleeps, 0);
+  assert.equal(kernel.health().name, '保留的名字');
+  assert.equal(kernel.health().memories, 0);
+  assert.equal(kernel.providers.list().length, 1);
+  kernel.close();
+
+  const reloaded = createKernel({ dataDir: dir, llmClient: new FakeLLM(), reflection: false });
+  assert.equal(reloaded.memory.size, 0);
+  assert.equal(reloaded.sessions.list().length, 0);
+  assert.equal(reloaded.persona.get().name, '保留的名字');
+  assert.equal(reloaded.providers.list().length, 1);
+  reloaded.close();
+});
+
 test('关闭内核会落盘待写入的数据', async () => {
   const dir = tempDir();
   const kernel = createKernel({ dataDir: dir, llmClient: new FakeLLM() });

@@ -228,4 +228,28 @@ test('端到端：真实 HTTP 服务 + OpenAI 兼容流式接口', async (t) => 
   assert.equal(state.state.turns, 1);
   assert.equal(state.state.energy, 1);
   assert.equal(state.state.sleeps, 1);
+
+  const refusedRestore = await fetch(`${base}/api/restore`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ confirm: 'yes' }),
+  });
+  assert.equal(refusedRestore.status, 400);
+
+  const restored = await (
+    await fetch(`${base}/api/restore`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirm: 'CLEAR' }),
+    })
+  ).json();
+  assert.equal(restored.ok, true);
+  assert.equal(restored.cleared.sessions, 1);
+  assert.equal(restored.state.turns, 0);
+  assert.equal(restored.health.name, 'Animus');
+
+  const stateAfterRestore = await (await fetch(`${base}/api/state`)).json();
+  assert.equal(stateAfterRestore.state.turns, 0);
+  assert.equal(stateAfterRestore.state.energy, 0.7);
+  assert.equal(stateAfterRestore.memoryCount, 0);
 });

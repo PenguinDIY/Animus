@@ -96,6 +96,14 @@ export class SessionStore {
     return removed;
   }
 
+  /** 清空所有会话，并立即落盘。 */
+  clear() {
+    const count = this.sessions.size;
+    this.sessions.clear();
+    this.flush();
+    return count;
+  }
+
   /** 厂商 ID 变更后，迁移历史消息里的引用。 */
   renameProvider(oldId, newId) {
     let changed = false;

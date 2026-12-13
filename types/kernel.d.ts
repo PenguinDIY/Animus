@@ -263,6 +263,13 @@ export interface SleepResult {
   warning: string | null;
 }
 
+export interface RestoreResult {
+  ok: true;
+  cleared: { memories: number; sessions: number };
+  state: StateSnapshot;
+  memoryCount: number;
+}
+
 export interface SystemPromptContext {
   identity: Required<Identity>;
   persona?: Persona;
@@ -328,6 +335,8 @@ export declare class SelfState {
   constructor(options?: { dir?: string; clock?: () => number });
   snapshot(): StateSnapshot;
   observe(userText: string, assistantText: string): StateSnapshot;
+  rest(options?: { note?: string }): StateSnapshot;
+  reset(): StateSnapshot;
   save(): void;
 }
 
@@ -338,6 +347,7 @@ export declare class SessionStore {
   append(session: Session, role: SessionMessage['role'], content: string, extra?: Partial<SessionMessage>): void;
   reset(id: string): Session | null;
   delete(id: string): boolean;
+  clear(): number;
   list(): SessionSummary[];
   flush(): void;
 }
@@ -417,6 +427,7 @@ export declare class AnimusKernel {
   updatePersona(patch?: Partial<Persona>): Persona;
   resetPersona(): Persona;
   sleep(): Promise<SleepResult>;
+  restore(): RestoreResult;
   updateProvider(id: string, patch: Partial<ProviderInput> & { newId?: string; clearApiKey?: boolean }): Provider;
   testModel(params: {
     providerId?: string;

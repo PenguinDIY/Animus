@@ -182,6 +182,31 @@ result.warning;   // 整理失败时的提示
 
 终端里可以用 `/sleep`。
 
+## 还原
+
+面板左下角 **「清除所有记忆」** → 输入「清除」确认。也可以调用 `POST /api/restore`：
+
+![还原确认](docs/restore.png)
+
+```bash
+curl -X POST http://127.0.0.1:7788/api/restore \
+  -H "Content-Type: application/json" \
+  --data-binary '{"confirm":"CLEAR"}'
+```
+
+会删除：
+
+- 全部长期记忆，包括睡眠整理出的核心记忆
+- 全部会话与对话历史
+- 内在状态：轮数、好奇/能量/温度、情绪、睡眠次数与笔记，并重新记录诞生时间
+
+会保留：
+
+- `data/persona.json`：人格档案
+- `data/providers.json`：厂商、模型与密钥
+
+这是不可撤销操作。返回 `cleared.memories` / `cleared.sessions` 便于确认清除了多少。模块里可直接调用 `kernel.restore()`，终端里用 `/restore confirm`。
+
 ## 本地快速验证
 
 要求：**Node.js ≥ 20**（零运行时依赖，不需要 `npm install`）。
@@ -281,6 +306,7 @@ Animus/
 | `PUT` | `/api/persona` | 保存人格档案 |
 | `POST` | `/api/persona/reset` | 恢复默认人格 |
 | `POST` | `/api/sleep` | 整理记忆并恢复能量 |
+| `POST` | `/api/restore` | 还原：清空记忆、会话与状态（`confirm: "CLEAR"`） |
 | `GET` | `/api/state` | 内在状态 + 最近记忆 |
 | `GET` | `/api/memories?q=&limit=` | 记忆检索 |
 | `GET` | `/api/sessions` | 会话列表 |
@@ -299,7 +325,7 @@ curl -N -X POST http://127.0.0.1:7788/api/chat \
 ## 开发与测试
 
 ```bash
-npm test              # 36 项：内核、人格、睡眠、厂商、协议、端到端 SSE
+npm test              # 38 项：内核、人格、睡眠、还原、厂商、协议、端到端 SSE
 npm run dev           # 修改后自动重启
 npm run chat          # 终端对话
 npm run example       # 直接用内核，不经 HTTP

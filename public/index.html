@@ -107,6 +107,7 @@
             </span>
           </button>
           <button class="danger-ghost" id="reset" type="button">重新相遇</button>
+          <button class="danger-ghost wipe" id="restore" type="button">清除所有记忆</button>
         </section>
       </aside>
 
@@ -277,6 +278,33 @@
             </div>
           </form>
         </section>
+      </div>
+    </div>
+
+    <div class="modal" id="restore-modal" hidden>
+      <div class="modal-backdrop" data-close-restore></div>
+      <div class="modal-card confirm-card" role="dialog" aria-modal="true" aria-labelledby="restore-title">
+        <header class="modal-head">
+          <div>
+            <h2 id="restore-title">清除所有记忆？</h2>
+            <p>这是不可撤销的还原操作。</p>
+          </div>
+          <button class="icon-btn" type="button" data-close-restore aria-label="关闭">✕</button>
+        </header>
+        <div class="confirm-body">
+          <p>
+            会删除全部长期记忆（含核心记忆）、全部会话，以及内在状态（轮数、情绪、能量、睡眠记录）。
+            人格与模型配置会保留。
+          </p>
+          <label class="field">
+            <span>输入「清除」以确认</span>
+            <input id="restore-input" autocomplete="off" placeholder="清除" />
+          </label>
+        </div>
+        <div class="confirm-footer">
+          <button class="ghost-btn" type="button" data-close-restore>取消</button>
+          <button class="danger-btn" id="restore-confirm" type="button" disabled>永久清除</button>
+        </div>
       </div>
     </div>
 

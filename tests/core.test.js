@@ -28,8 +28,7 @@ test('SelfState 会累积轮次并持久化', () => {
   assert.equal(reloaded.snapshot().turns, 1);
 });
 
-test('SelfState.rest 恢复能量、重置情绪并记录睡眠', () => {
-  const dir = tempDir();
+test('SelfState.rest 恢复能量、重置情绪并记录睡眠', () => {  const dir = tempDir();
   const state = new SelfState({ dir });
   state.observe('我有点难过', '我在。');
   assert.ok(state.snapshot().energy < 1);
@@ -49,7 +48,25 @@ test('SelfState.rest 恢复能量、重置情绪并记录睡眠', () => {
   assert.equal(second.lastSleepNote, '把重要的事情留下了。');
 });
 
-test('SessionStore 自动命名并限制消息数量', () => {
+test('SelfState.reset 会回到初始状态并重新计时', () => {
+  const dir = tempDir();
+  const state = new SelfState({ dir });
+  state.observe('我们聊聊', '好。');
+  state.rest({ note: '笔记' });
+  assert.ok(state.snapshot().turns > 0);
+
+  const reset = state.reset();
+  assert.equal(reset.turns, 0);
+  assert.equal(reset.energy, 0.7);
+  assert.equal(reset.sleeps, 0);
+  assert.equal(reset.lastSleepAt, null);
+  assert.equal(reset.lastSleepNote, '');
+
+  const reloaded = new SelfState({ dir });
+  assert.equal(reloaded.snapshot().turns, 0);
+});
+
+test('SessionStore 自动命名并限制消息数量，也可整体清空', () => {
   const dir = tempDir();
   const store = new SessionStore({ dir });
   const session = store.ensure();
@@ -60,6 +77,11 @@ test('SessionStore 自动命名并限制消息数量', () => {
   }
   assert.ok(session.messages.length <= 40);
   assert.equal(store.list().length, 1);
+
+  assert.equal(store.clear(), 1);
+  assert.equal(store.list().length, 0);
+  const reloaded = new SessionStore({ dir });
+  assert.equal(reloaded.list().length, 0);
 });
 
 test('系统提示词包含人格、状态与被唤起的记忆', () => {

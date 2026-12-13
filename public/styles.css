@@ -1672,6 +1672,62 @@ textarea {
   padding: 8px 12px;
 }
 
+.danger-ghost.wipe {
+  margin-top: 8px;
+  border-color: rgba(226, 112, 95, 0.35);
+  background: rgba(226, 112, 95, 0.06);
+  color: #e2705f;
+}
+
+.danger-ghost.wipe:hover {
+  background: rgba(226, 112, 95, 0.14);
+  color: #f2a094;
+}
+
+.confirm-card {
+  width: min(480px, 100%);
+  height: auto;
+}
+
+.confirm-body {
+  padding: 20px 24px 4px;
+}
+
+.confirm-body p {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.8;
+}
+
+.confirm-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 24px 20px;
+}
+
+.danger-btn {
+  padding: 9px 18px;
+  border: 1px solid rgba(226, 112, 95, 0.4);
+  border-radius: 10px;
+  background: rgba(226, 112, 95, 0.14);
+  color: #f0a094;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s, opacity 0.2s;
+}
+
+.danger-btn:hover:not(:disabled) {
+  background: rgba(226, 112, 95, 0.22);
+  color: #ffc0b6;
+}
+
+.danger-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
 @media (max-width: 760px) {
   .modal {
     padding: 0;

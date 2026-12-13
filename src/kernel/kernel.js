@@ -386,6 +386,25 @@ export class AnimusKernel {
     }
   }
 
+  /**
+   * 还原：清空全部长期记忆、会话与内在状态，保留人格与模型配置。
+   * 这是不可撤销操作，HTTP 层要求显式确认。
+   */
+  restore() {
+    this._assertOpen();
+    if (this._sleeping) throw new KernelError('正在睡觉，无法还原', 409);
+    const memories = this.memory.size;
+    const sessions = this.sessions.clear();
+    this.memory.clear();
+    const state = this.state.reset();
+    return {
+      ok: true,
+      cleared: { memories, sessions },
+      state,
+      memoryCount: 0,
+    };
+  }
+
   /** 更新厂商；若改了 Provider ID，同时迁移历史会话里的引用。 */
   updateProvider(id, patch = {}) {
     this._assertOpen();

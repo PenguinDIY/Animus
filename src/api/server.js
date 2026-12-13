@@ -202,6 +202,17 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
         return;
       }
 
+      if (req.method === 'POST' && pathname === '/api/restore') {
+        const body = await readJson(req);
+        if (body.confirm !== 'CLEAR') {
+          json(res, 400, { error: '还原需要显式确认（confirm: "CLEAR"）' });
+          return;
+        }
+        const result = kernel.restore();
+        json(res, 200, { ...result, health: kernel.health() });
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/api/state') {
         json(res, 200, {
           state: kernel.state.snapshot(),

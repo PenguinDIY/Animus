@@ -21,12 +21,11 @@ async function main() {
     process.exit(1);
   }
 
-  const session = kernel.sessions.ensure();
-
+  let session = kernel.sessions.ensure();
   console.log(`
   ${c.amber('◉ ' + health.name)}  ${c.dim(health.tagline)}
   ${c.dim(`模型 ${health.model} @ ${health.providerHost}`)}
-  ${c.dim('输入 /exit 离开，/state 状态，/memory 记忆，/model 切换模型，/sleep 睡觉整理')}
+  ${c.dim('输入 /exit 离开，/state 状态，/memory 记忆，/model 模型，/sleep 睡眠，/restore 还原')}
 `);
 
   const rl = readline.createInterface({ input, output, terminal: true });
@@ -71,6 +70,25 @@ async function main() {
         for (const memory of result.core) console.log(c.dim(`  · ${memory.summary}`));
         if (result.note) console.log(c.dim(`  「${result.note}」`));
         if (result.warning) console.log(`\x1b[33m! ${result.warning}\x1b[0m`);
+      } catch (err) {
+        console.error(`\x1b[31m× ${err.message}\x1b[0m`);
+      }
+      continue;
+    }
+    if (message === '/restore' || message === '/restore confirm') {
+      if (message !== '/restore confirm') {
+        console.log(c.dim('这会删除全部记忆、会话与内在状态（人格和模型保留）。'));
+        console.log(c.dim('输入 /restore confirm 确认执行。'));
+        continue;
+      }
+      try {
+        const result = kernel.restore();
+        session = kernel.sessions.ensure();
+        console.log(
+          c.dim(
+            `已还原：清除 ${result.cleared.memories} 条记忆、${result.cleared.sessions} 个会话，状态回到初始。`,
+          ),
+        );
       } catch (err) {
         console.error(`\x1b[31m× ${err.message}\x1b[0m`);
       }

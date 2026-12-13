@@ -97,4 +97,12 @@ export class SelfState {
     this.save();
     return this.snapshot();
   }
+
+  /** 还原：清空状态，像刚诞生一样。 */
+  reset() {
+    const now = this.clock();
+    this.value = { ...DEFAULT_STATE, bornAt: now, updatedAt: now };
+    this.save();
+    return this.snapshot();
+  }
 }
