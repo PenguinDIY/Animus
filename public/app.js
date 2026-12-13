@@ -2,6 +2,9 @@ const $ = (selector) => document.querySelector(selector);
 
 const els = {
   messages: $('#messages'),
+  scrollUp: $('#scroll-up'),
+  scrollDown: $('#scroll-down'),
+  scrollBottom: $('#scroll-bottom'),
   input: $('#input'),
   composer: $('#composer'),
   send: $('#send'),
@@ -177,6 +180,23 @@ function scrollToBottom(force = false) {
   const el = els.messages;
   const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 180;
   if (force || nearBottom) el.scrollTop = el.scrollHeight;
+  updateScrollControls();
+}
+
+function updateScrollControls() {
+  const el = els.messages;
+  if (!el) return;
+  const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+  els.scrollUp.disabled = el.scrollTop <= 4;
+  els.scrollDown.disabled = distance <= 8;
+  els.scrollBottom.hidden = distance <= 240;
+}
+
+function scrollMessagesByPage(direction) {
+  const el = els.messages;
+  const delta = direction * Math.max(260, Math.round(el.clientHeight * 0.8));
+  el.scrollTop = Math.max(0, Math.min(el.scrollHeight - el.clientHeight, el.scrollTop + delta));
+  updateScrollControls();
 }
 
 /* ---------------- 状态与记忆面板 ---------------- */
@@ -318,7 +338,6 @@ async function restoreSession() {
     return false;
   }
 }
-
 /* ---------------- SSE ---------------- */
 
 function parseSseChunk(chunk) {
@@ -1184,6 +1203,24 @@ for (const button of document.querySelectorAll('.suggestion')) {
 els.refreshMemory.addEventListener('click', refreshMemories);
 els.sleep.addEventListener('click', putToSleep);
 
+els.scrollUp.addEventListener('click', () => scrollMessagesByPage(-1));
+els.scrollDown.addEventListener('click', () => scrollMessagesByPage(1));
+els.scrollBottom.addEventListener('click', () => scrollToBottom(true));
+els.messages.addEventListener('scroll', updateScrollControls, { passive: true });
+window.addEventListener('resize', updateScrollControls);
+
+document.addEventListener('keydown', (event) => {
+  if (!els.settingsModal.hidden || !els.restoreModal.hidden) return;
+  if (event.target instanceof Element && event.target.closest('input, textarea, select')) return;
+  if (event.key === 'PageUp') {
+    event.preventDefault();
+    scrollMessagesByPage(-1);
+  } else if (event.key === 'PageDown') {
+    event.preventDefault();
+    scrollMessagesByPage(1);
+  }
+});
+
 els.restore.addEventListener('click', openRestore);
 els.restoreInput.addEventListener('input', () => {
   els.restoreConfirm.disabled = els.restoreInput.value.trim() !== '清除';
@@ -1392,6 +1429,7 @@ async function boot() {
   }
   await loadProviders();
   await restoreSession();
+  updateScrollControls();
   els.input.focus();
 }
 
