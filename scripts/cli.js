@@ -26,7 +26,7 @@ async function main() {
   console.log(`
   ${c.amber('◉ ' + health.name)}  ${c.dim(health.tagline)}
   ${c.dim(`模型 ${health.model} @ ${health.providerHost}`)}
-  ${c.dim('输入 /exit 离开，/state 查看内在状态，/memory 查看记忆，/model 切换厂商模型')}
+  ${c.dim('输入 /exit 离开，/state 状态，/memory 记忆，/model 切换模型，/sleep 睡觉整理')}
 `);
 
   const rl = readline.createInterface({ input, output, terminal: true });
@@ -55,6 +55,24 @@ async function main() {
       if (!list.length) console.log(c.dim('（还没有记忆）'));
       for (const memory of list) {
         console.log(c.dim(`· ${new Date(memory.ts).toLocaleString()}  ${memory.summary}`));
+      }
+      continue;
+    }
+    if (message === '/sleep') {
+      console.log(c.dim('Animus 正在睡觉，整理记忆…'));
+      try {
+        const result = await kernel.sleep();
+        const seconds = (result.durationMs / 1000).toFixed(1);
+        console.log(
+          c.dim(
+            `☾ 醒来：能量 ${result.state.energy.toFixed(2)} · ${result.processed} 条记忆 → ${result.core.length} 条核心 · ${seconds}s`,
+          ),
+        );
+        for (const memory of result.core) console.log(c.dim(`  · ${memory.summary}`));
+        if (result.note) console.log(c.dim(`  「${result.note}」`));
+        if (result.warning) console.log(`\x1b[33m! ${result.warning}\x1b[0m`);
+      } catch (err) {
+        console.error(`\x1b[31m× ${err.message}\x1b[0m`);
       }
       continue;
     }

@@ -52,6 +52,26 @@ test('MemoryStore 会按 maxEpisodes 淘汰旧记忆', () => {
   assert.equal(store.recent(5).length, 2);
 });
 
+test('睡眠整固只会处理未标记的普通记忆', () => {
+  const dir = tempDir();
+  const store = new MemoryStore({ dir });
+  const first = store.add({ sessionId: 's', user: '一', assistant: '二', summary: '第一条' });
+  store.add({ sessionId: 's', user: '三', assistant: '四', summary: '第二条' });
+
+  assert.equal(store.unconsolidated().length, 2);
+  assert.equal(store.markConsolidated([first.id]), 1);
+  assert.equal(store.unconsolidated().length, 1);
+
+  store.add({
+    summary: '一条核心记忆',
+    kind: 'core',
+    consolidatedAt: Date.now(),
+    sourceIds: [first.id],
+  });
+  assert.equal(store.unconsolidated().length, 1);
+  assert.equal(store.all().filter((memory) => memory.kind === 'core').length, 1);
+});
+
 test('reset 后记忆为空', () => {
   const dir = tempDir();
   const store = new MemoryStore({ dir });

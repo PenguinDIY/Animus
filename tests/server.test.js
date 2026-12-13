@@ -218,6 +218,14 @@ test('端到端：真实 HTTP 服务 + OpenAI 兼容流式接口', async (t) => 
   const personaReset = await (await fetch(`${base}/api/persona/reset`, { method: 'POST' })).json();
   assert.equal(personaReset.persona.name, 'Animus');
 
+  const sleepResult = await (await fetch(`${base}/api/sleep`, { method: 'POST' })).json();
+  assert.equal(sleepResult.ok, true);
+  assert.equal(sleepResult.processed, 0);
+  assert.equal(sleepResult.state.energy, 1);
+  assert.equal(sleepResult.state.sleeps, 1);
+
   const state = await (await fetch(`${base}/api/state`)).json();
   assert.equal(state.state.turns, 1);
+  assert.equal(state.state.energy, 1);
+  assert.equal(state.state.sleeps, 1);
 });

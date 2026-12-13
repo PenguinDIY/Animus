@@ -6,6 +6,7 @@ import { ProviderStore } from './providers.js';
 import { PersonaStore } from './persona-store.js';
 import { buildSystemPrompt } from './persona.js';
 import { summarizeExchange } from './reflection.js';
+import { consolidateMemories } from './sleep.js';
 import { resolveOptions } from './options.js';
 
 export class KernelError extends Error {
@@ -63,6 +64,7 @@ export class AnimusKernel {
     });
     this.createdAt = this.options.clock();
     this._closed = false;
+    this._sleeping = false;
   }
 
   get dataDir() {
@@ -312,6 +314,76 @@ export class AnimusKernel {
   resetPersona() {
     this._assertOpen();
     return this.persona.reset();
+  }
+
+  /**
+   * 睡一觉：调用模型把未整固的记忆压缩成核心记忆，然后恢复能量。
+   * 模型不可用或整理失败时，仍然恢复能量，并返回 warning 供上层提示。
+   */
+  async sleep() {
+    this._assertOpen();
+    if (this._sleeping) throw new KernelError('已经在睡觉了', 409);
+    this._sleeping = true;
+    const started = this.options.clock();
+
+    try {
+      const pending = this.memory.unconsolidated(40);
+      const existingCore = this.memory.all().filter((memory) => memory.kind === 'core').slice(-6);
+      let core = [];
+      let note = '';
+      let warning = null;
+
+      if (pending.length) {
+        const client = this.llm;
+        if (!client) {
+          warning = '尚未配置模型，只恢复了能量，记忆留到下次整理';
+        } else {
+          try {
+            const consolidated = await consolidateMemories({
+              llm: client,
+              name: this.identity.name,
+              pending,
+              existingCore,
+            });
+            note = consolidated.note;
+            const now = this.options.clock();
+            core = consolidated.core.map((item) =>
+              this.memory.add({
+                summary: item.summary,
+                keywords: item.keywords,
+                salience: item.salience,
+                ts: now,
+                kind: 'core',
+                consolidatedAt: now,
+                sourceIds: pending.map((memory) => memory.id),
+              }),
+            );
+            this.memory.markConsolidated(
+              pending.map((memory) => memory.id),
+              now,
+            );
+          } catch (err) {
+            warning = `记忆整理失败：${err.message}`;
+            this.options.logger?.error?.('[animus:sleep] 记忆整理失败:', err.message);
+          }
+        }
+      }
+
+      const state = this.state.rest({ note });
+      return {
+        ok: true,
+        sleptAt: state.lastSleepAt,
+        durationMs: this.options.clock() - started,
+        processed: pending.length,
+        core,
+        note,
+        state,
+        memoryCount: this.memory.size,
+        warning,
+      };
+    } finally {
+      this._sleeping = false;
+    }
   }
 
   /** 更新厂商；若改了 Provider ID，同时迁移历史会话里的引用。 */

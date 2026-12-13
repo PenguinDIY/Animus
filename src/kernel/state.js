@@ -22,6 +22,9 @@ const DEFAULT_STATE = {
   warmth: 0.55,
   mood: '平静',
   lastThought: '',
+  sleeps: 0,
+  lastSleepAt: null,
+  lastSleepNote: '',
   updatedAt: null,
 };
 
@@ -75,6 +78,22 @@ export class SelfState {
     state.mood = moodFrom(state);
     state.lastThought = String(assistantText || '').slice(0, 140);
     state.updatedAt = this.clock();
+    this.save();
+    return this.snapshot();
+  }
+
+  /**
+   * 睡一觉：能量回满、情绪归零，并记录睡眠次数与笔记。
+   * 记忆整理由内核的 sleep() 负责，这里只处理状态。
+   */
+  rest({ note = '' } = {}) {
+    const state = this.value;
+    state.energy = 1;
+    state.mood = '平静';
+    state.sleeps = (state.sleeps || 0) + 1;
+    state.lastSleepAt = this.clock();
+    if (note) state.lastSleepNote = String(note).slice(0, 200);
+    state.updatedAt = state.lastSleepAt;
     this.save();
     return this.snapshot();
   }

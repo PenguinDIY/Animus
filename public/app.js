@@ -16,9 +16,12 @@ const els = {
   mood: $('#mood'),
   turns: $('#turns'),
   memoryCount: $('#memory-count'),
+  sleeps: $('#sleeps'),
   age: $('#age'),
   memories: $('#memories'),
   refreshMemory: $('#refresh-memory'),
+  sleep: $('#sleep'),
+  sleepHint: $('#sleep-hint'),
   reset: $('#reset'),
   settingsModal: $('#settings-modal'),
   settingsModels: $('#settings-models'),
@@ -81,6 +84,7 @@ const EFFORT_LABELS = {
 
 let sessionId = localStorage.getItem(SESSION_KEY) || null;
 let streaming = false;
+let sleeping = false;
 let toastTimer = null;
 let lastHealth = null;
 let personaLoaded = false;
@@ -184,6 +188,15 @@ function updateState(state) {
     meter.querySelector('b').textContent = value.toFixed(2);
   }
   if (typeof state.turns === 'number') els.turns.textContent = String(state.turns);
+  if (typeof state.sleeps === 'number') {
+    els.sleeps.textContent = String(state.sleeps);
+    els.sleeps.title = state.lastSleepAt
+      ? `上次睡眠：${new Date(state.lastSleepAt).toLocaleString('zh-CN', { hour12: false })}`
+      : '还没有睡过';
+    if (state.lastSleepAt) {
+      els.sleepHint.textContent = state.lastSleepNote || `上次睡眠：${formatTime(state.lastSleepAt)}`;
+    }
+  }
   if (state.bornAt) {
     const days = Math.max(0, Math.floor((Date.now() - state.bornAt) / 86_400_000));
     els.age.textContent = `第 ${days + 1} 天`;
@@ -197,7 +210,10 @@ function renderMemories(episodes, total) {
     return;
   }
   els.memories.innerHTML = episodes
-    .map((m) => `<li>${escapeHtml(m.summary)}<time>${formatTime(m.ts)}</time></li>`)
+    .map(
+      (m) =>
+        `<li>${m.kind === 'core' ? '<em class="core-tag">核心</em>' : ''}${escapeHtml(m.summary)}<time>${formatTime(m.ts)}</time></li>`,
+    )
     .join('');
 }
 
@@ -1061,6 +1077,44 @@ function closeSettings() {
   els.settingsModal.hidden = true;
 }
 
+/* ---------------- 睡眠 ---------------- */
+
+async function putToSleep() {
+  if (sleeping || streaming) return;
+  sleeping = true;
+  els.sleep.disabled = true;
+  els.sleepHint.textContent = '正在整理记忆…';
+  setStatus('busy', '睡眠中');
+  try {
+    const res = await fetch('/api/sleep', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '睡眠失败');
+
+    updateState(data.state);
+    els.memoryCount.textContent = String(data.memoryCount ?? 0);
+    await refreshMemories();
+    const seconds = (data.durationMs / 1000).toFixed(1);
+    if (data.processed === 0) {
+      els.sleepHint.textContent = `没有待整理记忆 · 能量已恢复 · ${seconds}s`;
+    } else {
+      els.sleepHint.textContent = `${data.processed} 条记忆 → ${data.core.length} 条核心 · ${seconds}s`;
+    }
+    if (data.warning) {
+      setStatus('error', '部分完成');
+      showToast(data.warning);
+    } else {
+      setStatus('online', '在线');
+    }
+  } catch (err) {
+    els.sleepHint.textContent = err.message || '睡眠失败';
+    setStatus('error', '睡眠失败');
+    showToast(err.message || '睡眠失败');
+  } finally {
+    sleeping = false;
+    els.sleep.disabled = false;
+  }
+}
+
 /* ---------------- 事件绑定 ---------------- */
 
 els.composer.addEventListener('submit', (event) => {
@@ -1088,6 +1142,7 @@ for (const button of document.querySelectorAll('.suggestion')) {
 }
 
 els.refreshMemory.addEventListener('click', refreshMemories);
+els.sleep.addEventListener('click', putToSleep);
 
 els.reset.addEventListener('click', async () => {
   if (streaming) return;

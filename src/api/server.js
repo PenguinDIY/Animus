@@ -196,6 +196,12 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
         return;
       }
 
+      if (req.method === 'POST' && pathname === '/api/sleep') {
+        const result = await kernel.sleep();
+        json(res, 200, result);
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/api/state') {
         json(res, 200, {
           state: kernel.state.snapshot(),

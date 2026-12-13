@@ -39,6 +39,29 @@ class FakeLLM {
   }
 }
 
+class SleepLLM extends FakeLLM {
+  constructor({ fail = false } = {}) {
+    super();
+    this.fail = fail;
+  }
+
+  async complete() {
+    if (this.fail) throw new Error('模型暂时不可用');
+    return {
+      content: JSON.stringify({
+        core: [
+          { summary: '用户喜欢在深夜讨论意识问题', keywords: ['意识', '深夜'], salience: 0.9 },
+          { summary: '用户希望 Animus 保持诚实、不谄媚', keywords: ['诚实'], salience: 0.85 },
+        ],
+        note: '把重要的东西留下了。',
+      }),
+      reasoning: '',
+      usage: { total_tokens: 20 },
+      model: this.model,
+    };
+  }
+}
+
 test('内核 chat 返回完整结果并按顺序推送事件', async () => {
   const dir = tempDir();
   const llm = new FakeLLM();
@@ -144,6 +167,46 @@ test('人格修改后下一轮系统提示词与健康信息同步更新', async
   const reloaded = createKernel({ dataDir: dir, llmClient: new FakeLLM(), reflection: false });
   assert.equal(reloaded.persona.get().name, 'Mira');
   reloaded.close();
+});
+
+test('sleep 调用模型整固记忆并恢复能量，重复睡眠不会重复处理', async () => {
+  const dir = tempDir();
+  const kernel = createKernel({ dataDir: dir, llmClient: new SleepLLM(), reflection: false });
+  kernel.remember({ summary: '用户喜欢在深夜聊意识问题', keywords: ['意识', '深夜'], salience: 0.8 });
+  kernel.remember({ summary: '用户希望 Animus 不要谄媚', keywords: ['诚实'], salience: 0.9 });
+
+  const result = await kernel.sleep();
+  assert.equal(result.processed, 2);
+  assert.equal(result.core.length, 2);
+  assert.equal(result.state.energy, 1);
+  assert.equal(result.state.sleeps, 1);
+  assert.equal(result.memoryCount, 4);
+  assert.equal(kernel.memory.unconsolidated().length, 0);
+  assert.match(result.note, /重要/);
+  assert.equal(result.warning, null);
+
+  const core = kernel.memory.all().filter((memory) => memory.kind === 'core');
+  assert.equal(core.length, 2);
+  assert.ok(core[0].sourceIds.length === 2);
+
+  const second = await kernel.sleep();
+  assert.equal(second.processed, 0);
+  assert.equal(second.core.length, 0);
+  assert.equal(second.memoryCount, 4);
+  assert.equal(second.state.sleeps, 2);
+  kernel.close();
+});
+
+test('记忆整理失败时仍会恢复能量，并保留待整理记忆', async () => {
+  const kernel = createKernel({ dataDir: tempDir(), llmClient: new SleepLLM({ fail: true }), reflection: false });
+  kernel.remember({ summary: '这条记忆还没有被整理' });
+
+  const result = await kernel.sleep();
+  assert.equal(result.state.energy, 1);
+  assert.equal(result.state.sleeps, 1);
+  assert.match(result.warning, /记忆整理失败/);
+  assert.equal(kernel.memory.unconsolidated().length, 1);
+  kernel.close();
 });
 
 test('关闭内核会落盘待写入的数据', async () => {

@@ -157,6 +157,31 @@ const kernel = createKernel({
 
 人格持久化在 `data/persona.json`（git 忽略，POSIX 0600）。首次运行可以用 `createKernel({ identity })` 播种名称与标语；面板的「恢复默认」会回到内置版本。实现是 [`src/kernel/persona-store.js`](src/kernel/persona-store.js) + [`src/kernel/persona.js`](src/kernel/persona.js)，内核每轮重新构建提示词，所以修改立即生效。
 
+## 睡眠
+
+面板左下角的 **「让它睡一觉」**，或调用 `POST /api/sleep`。睡眠会做两件事：整理长期记忆，并把能量回满。
+
+![睡眠后整理出的核心记忆](docs/sleep.png)
+
+一次睡眠的流程：
+
+1. 取出最多 40 条**尚未整固**的普通记忆（`consolidatedAt` 为空）。
+2. 调用当前模型，把重复、琐碎的片段合并成 1–5 条**核心记忆**，并写一句睡眠笔记。
+3. 核心记忆以 `kind: "core"` 存入长期记忆，并记录来源记忆的 id；原记忆标记为已整固，下次睡眠不会重复处理。
+4. 能量恢复到 `1.0`，情绪回到「平静」，`sleeps +1`，记录 `lastSleepAt` 与 `lastSleepNote`。
+
+如果模型不可用或返回的 JSON 无法解析，**能量仍然会恢复**，但不会标记原记忆，并返回 `warning`；下次睡眠会重试。没有待整理记忆时，只恢复能量。
+
+```js
+const result = await kernel.sleep();
+result.processed; // 参与整理的记忆数
+result.core;      // 新生成的核心记忆
+result.state;     // energy=1, sleeps+1
+result.warning;   // 整理失败时的提示
+```
+
+终端里可以用 `/sleep`。
+
 ## 本地快速验证
 
 要求：**Node.js ≥ 20**（零运行时依赖，不需要 `npm install`）。
@@ -225,7 +250,8 @@ Animus/
 │  │  ├─ protocols.js         # OpenAI Completions / Responses、Anthropic、Gemini 适配器
 │  │  ├─ persona-store.js     # 人格档案持久化
 │  │  ├─ persona.js           # 默认人格与系统提示词构建
-│  │  ├─ reflection.js        # 记忆压缩
+│  │  ├─ sleep.js             # 睡眠期记忆整固
+│  │  ├─ reflection.js        # 单轮记忆压缩
 │  │  └─ options.js           # 配置默认值与解析
 │  ├─ api/server.js           # HTTP + SSE 适配层
 │  ├─ env.js                  # 唯一读取 .env / process.env 的地方
@@ -254,6 +280,7 @@ Animus/
 | `GET` | `/api/persona` | 读取人格档案 |
 | `PUT` | `/api/persona` | 保存人格档案 |
 | `POST` | `/api/persona/reset` | 恢复默认人格 |
+| `POST` | `/api/sleep` | 整理记忆并恢复能量 |
 | `GET` | `/api/state` | 内在状态 + 最近记忆 |
 | `GET` | `/api/memories?q=&limit=` | 记忆检索 |
 | `GET` | `/api/sessions` | 会话列表 |
@@ -272,7 +299,7 @@ curl -N -X POST http://127.0.0.1:7788/api/chat \
 ## 开发与测试
 
 ```bash
-npm test              # 32 项：内核、人格、厂商、四种协议适配、端到端 SSE
+npm test              # 36 项：内核、人格、睡眠、厂商、协议、端到端 SSE
 npm run dev           # 修改后自动重启
 npm run chat          # 终端对话
 npm run example       # 直接用内核，不经 HTTP
@@ -296,9 +323,10 @@ npm run check:secrets # 提交前密钥扫描
 - [x] **阶段二 · 内核化**：内核与 HTTP/面板解耦，注入式配置，可替换模型客户端与人格
 - [x] **阶段三 · 多模型**：自定义厂商、四种协议、模型发现与勾选、连接测试、运行时切换、推理强度
 - [x] **阶段四 · 人格**：可编辑的身份、原则与表达风格，保存后下一轮生效
-- [ ] **阶段五 · 嵌入**：接入完整智能体项目，作为其记忆与模型层
-- [ ] **阶段六 · 自省**：独立于对话的思考循环，在无人时整理记忆、形成观点
-- [ ] **阶段七 · 生长**：人格参数随经历缓慢漂移，而不是固定提示词
+- [x] **阶段五 · 睡眠**：调用模型把日常记忆整固成核心记忆，并恢复能量
+- [ ] **阶段六 · 嵌入**：接入完整智能体项目，作为其记忆与模型层
+- [ ] **阶段七 · 自省**：独立于对话的思考循环，在无人时整理记忆、形成观点
+- [ ] **阶段八 · 生长**：人格参数随经历缓慢漂移，而不是固定提示词
 
 ## License
 

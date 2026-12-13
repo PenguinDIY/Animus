@@ -44,6 +44,10 @@ export interface MemoryEpisode {
   summary: string;
   keywords: string[];
   salience: number;
+  /** episode = 普通对话记忆，core = 睡眠整理出的核心记忆 */
+  kind?: 'episode' | 'core';
+  consolidatedAt?: number | null;
+  sourceIds?: string[];
   /** 仅 recall() 结果会带相关性分数 */
   score?: number;
 }
@@ -57,6 +61,9 @@ export interface StateSnapshot {
   warmth: number;
   mood: string;
   lastThought: string;
+  sleeps: number;
+  lastSleepAt: number | null;
+  lastSleepNote: string;
   updatedAt: number;
 }
 
@@ -242,6 +249,20 @@ export interface VerifyResult {
   model: string;
 }
 
+export interface SleepResult {
+  ok: true;
+  sleptAt: number;
+  durationMs: number;
+  /** 本次参与整理的普通记忆条数 */
+  processed: number;
+  /** 新生成的核心记忆 */
+  core: MemoryEpisode[];
+  note: string;
+  state: StateSnapshot;
+  memoryCount: number;
+  warning: string | null;
+}
+
 export interface SystemPromptContext {
   identity: Required<Identity>;
   persona?: Persona;
@@ -296,6 +317,8 @@ export declare class MemoryStore {
   all(): MemoryEpisode[];
   recent(limit?: number): MemoryEpisode[];
   recall(query: string, limit?: number): MemoryEpisode[];
+  unconsolidated(limit?: number): MemoryEpisode[];
+  markConsolidated(ids: string[], at?: number): number;
   remove(id: string): boolean;
   clear(): void;
   flush(): void;
@@ -361,6 +384,21 @@ export declare function createProtocolClient(
   config: LLMOptions & { api?: string; model: string; reasoningEffort?: string | null },
 ): LLMClientLike;
 
+export declare function parseSleepOutput(text: string): {
+  core: Array<{ summary: string; keywords: string[]; salience: number }>;
+  note: string;
+};
+
+export declare function consolidateMemories(params: {
+  llm: LLMClientLike;
+  name: string;
+  pending: MemoryEpisode[];
+  existingCore?: MemoryEpisode[];
+}): Promise<{
+  core: Array<{ summary: string; keywords: string[]; salience: number }>;
+  note: string;
+}>;
+
 export declare class AnimusKernel {
   constructor(options?: KernelOptions);
   readonly identity: Required<Identity>;
@@ -378,6 +416,7 @@ export declare class AnimusKernel {
   setDefaultModel(providerId: string, modelId: string, reasoningEffort?: string): ProviderDefault;
   updatePersona(patch?: Partial<Persona>): Persona;
   resetPersona(): Persona;
+  sleep(): Promise<SleepResult>;
   updateProvider(id: string, patch: Partial<ProviderInput> & { newId?: string; clearApiKey?: boolean }): Provider;
   testModel(params: {
     providerId?: string;

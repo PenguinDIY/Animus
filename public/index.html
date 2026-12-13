@@ -80,6 +80,7 @@
           <dl class="stats">
             <div><dt>已对话</dt><dd id="turns">0</dd></div>
             <div><dt>长期记忆</dt><dd id="memory-count">0</dd></div>
+            <div><dt>睡眠</dt><dd id="sleeps">0</dd></div>
             <div><dt>存在</dt><dd id="age">第 1 天</dd></div>
           </dl>
         </section>
@@ -98,6 +99,13 @@
           <p class="about">
             Animus 每次回应都会先检索长期记忆，再带着此刻的情绪与能量开口。结束后，这轮对话会被压缩成一条新的记忆。
           </p>
+          <button class="sleep-btn" id="sleep" type="button">
+            <span class="sleep-icon" aria-hidden="true">☾</span>
+            <span class="sleep-label">
+              <b>让它睡一觉</b>
+              <small id="sleep-hint">调用模型整理记忆，并恢复能量</small>
+            </span>
+          </button>
           <button class="danger-ghost" id="reset" type="button">重新相遇</button>
         </section>
       </aside>

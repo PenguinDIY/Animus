@@ -74,7 +74,18 @@ export class MemoryStore {
     }
   }
 
-  add({ sessionId = null, user = '', assistant = '', summary, keywords = [], salience = 0.5, ts } = {}) {
+  add({
+    sessionId = null,
+    user = '',
+    assistant = '',
+    summary,
+    keywords = [],
+    salience = 0.5,
+    ts,
+    kind = 'episode',
+    consolidatedAt = null,
+    sourceIds = [],
+  } = {}) {
     const episode = {
       id: crypto.randomUUID(),
       ts: ts || this.clock(),
@@ -84,6 +95,9 @@ export class MemoryStore {
       summary: String(summary || user || '').slice(0, 500),
       keywords: Array.isArray(keywords) ? keywords.slice(0, 12).map(String) : [],
       salience: Math.min(1, Math.max(0, Number(salience) || 0.5)),
+      kind: kind === 'core' ? 'core' : 'episode',
+      consolidatedAt: consolidatedAt || null,
+      sourceIds: Array.isArray(sourceIds) ? sourceIds.slice(0, 100).map(String) : [],
     };
     this.episodes.push(episode);
     if (this.episodes.length > this.maxEpisodes) {
@@ -121,6 +135,28 @@ export class MemoryStore {
       .sort((a, b) => b.score - a.score)
       .slice(0, limit)
       .map((item) => ({ ...item.episode, score: Number(item.score.toFixed(4)) }));
+  }
+
+  /** 尚未参与睡眠整固的普通记忆，按时间从旧到新。 */
+  unconsolidated(limit = 40) {
+    return this.episodes
+      .filter((episode) => episode.kind !== 'core' && !episode.consolidatedAt && episode.summary)
+      .sort((a, b) => a.ts - b.ts)
+      .slice(0, limit);
+  }
+
+  /** 标记这些记忆已被睡眠整理过，不再重复处理。 */
+  markConsolidated(ids, at = this.clock()) {
+    const idSet = new Set(ids);
+    let changed = 0;
+    for (const episode of this.episodes) {
+      if (idSet.has(episode.id) && !episode.consolidatedAt) {
+        episode.consolidatedAt = at;
+        changed += 1;
+      }
+    }
+    if (changed) this._scheduleSave();
+    return changed;
   }
 
   remove(id) {

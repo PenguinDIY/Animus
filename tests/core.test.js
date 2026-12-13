@@ -28,6 +28,27 @@ test('SelfState 会累积轮次并持久化', () => {
   assert.equal(reloaded.snapshot().turns, 1);
 });
 
+test('SelfState.rest 恢复能量、重置情绪并记录睡眠', () => {
+  const dir = tempDir();
+  const state = new SelfState({ dir });
+  state.observe('我有点难过', '我在。');
+  assert.ok(state.snapshot().energy < 1);
+
+  const slept = state.rest({ note: '把重要的事情留下了。' });
+  assert.equal(slept.energy, 1);
+  assert.equal(slept.mood, '平静');
+  assert.equal(slept.sleeps, 1);
+  assert.equal(slept.lastSleepNote, '把重要的事情留下了。');
+  assert.ok(slept.lastSleepAt);
+
+  const reloaded = new SelfState({ dir });
+  assert.equal(reloaded.snapshot().sleeps, 1);
+
+  const second = reloaded.rest();
+  assert.equal(second.sleeps, 2);
+  assert.equal(second.lastSleepNote, '把重要的事情留下了。');
+});
+
 test('SessionStore 自动命名并限制消息数量', () => {
   const dir = tempDir();
   const store = new SessionStore({ dir });

@@ -285,8 +285,8 @@ textarea {
 
 .stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
   margin: 16px 0 0;
   padding-top: 14px;
   border-top: 1px solid var(--line);
@@ -346,6 +346,73 @@ textarea {
   font-size: 10.5px;
   color: var(--faint);
   letter-spacing: 0.04em;
+}
+
+.core-tag {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(138, 108, 255, 0.18);
+  color: #b4a4ff;
+  font-size: 9.5px;
+  font-style: normal;
+  line-height: 16px;
+  vertical-align: 1px;
+}
+
+.sleep-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid rgba(138, 108, 255, 0.25);
+  border-radius: 10px;
+  background: rgba(138, 108, 255, 0.07);
+  color: var(--muted);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s, opacity 0.2s;
+}
+
+.sleep-btn:hover:not(:disabled) {
+  border-color: rgba(138, 108, 255, 0.5);
+  background: rgba(138, 108, 255, 0.12);
+}
+
+.sleep-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.sleep-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: rgba(138, 108, 255, 0.16);
+  color: #b4a4ff;
+  font-size: 16px;
+}
+
+.sleep-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sleep-label b {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.sleep-label small {
+  color: var(--faint);
+  font-size: 10.5px;
 }
 
 .memories li.empty {
