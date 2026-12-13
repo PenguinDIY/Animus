@@ -178,6 +178,24 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/api/persona') {
+        json(res, 200, { persona: kernel.persona.get() });
+        return;
+      }
+
+      if (req.method === 'PUT' && pathname === '/api/persona') {
+        const body = await readJson(req);
+        const persona = kernel.updatePersona(body);
+        json(res, 200, { persona, health: kernel.health() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/persona/reset') {
+        const persona = kernel.resetPersona();
+        json(res, 200, { persona, health: kernel.health() });
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/api/state') {
         json(res, 200, {
           state: kernel.state.snapshot(),

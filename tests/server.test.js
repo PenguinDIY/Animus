@@ -192,6 +192,32 @@ test('端到端：真实 HTTP 服务 + OpenAI 兼容流式接口', async (t) => 
   assert.equal(patched.provider.api, 'openai-responses');
   assert.equal(patched.provider.hasKey, true);
 
+  const personaBefore = await (await fetch(`${base}/api/persona`)).json();
+  assert.equal(personaBefore.persona.name, 'Animus');
+
+  const personaSaved = await (
+    await fetch(`${base}/api/persona`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'MockMind',
+        tagline: '测试人格',
+        description: '你是一个用于测试的人格。',
+        principles: ['保持简短'],
+        style: ['只回答一句话'],
+      }),
+    })
+  ).json();
+  assert.equal(personaSaved.persona.name, 'MockMind');
+  assert.equal(personaSaved.health.name, 'MockMind');
+  assert.equal(personaSaved.health.tagline, '测试人格');
+
+  const personaAfterSave = await (await fetch(`${base}/api/persona`)).json();
+  assert.deepEqual(personaAfterSave.persona.principles, ['保持简短']);
+
+  const personaReset = await (await fetch(`${base}/api/persona/reset`, { method: 'POST' })).json();
+  assert.equal(personaReset.persona.name, 'Animus');
+
   const state = await (await fetch(`${base}/api/state`)).json();
   assert.equal(state.state.turns, 1);
 });

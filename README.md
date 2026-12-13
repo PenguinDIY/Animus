@@ -142,6 +142,21 @@ const kernel = createKernel({
 
 推理强度目前作用于 OpenAI Chat Completions 与 OpenAI Responses；Anthropic / Gemini 的自有思考参数暂未映射。四个适配器都实现相同的 `stream` / `complete` 形状，代码在 [`src/kernel/protocols.js`](src/kernel/protocols.js)。
 
+## 人格档案
+
+面板右上角齿轮 → **设置 → 人格**。保存后下一轮对话生效，不需要重启。
+
+![人格设置](docs/settings-persona.png)
+
+可以编辑：
+
+- **名称 / 标语**：名称会进入提示词与界面，标语只用于面板标题。
+- **自我描述**：紧跟在“你是 {名称}。”之后，用来自述身份与立场。
+- **存在原则**：每行一条，写入“你的存在方式”。
+- **表达风格**：每行一条，写入“表达”部分；状态、记忆与会话主题会自动追加。
+
+人格持久化在 `data/persona.json`（git 忽略，POSIX 0600）。首次运行可以用 `createKernel({ identity })` 播种名称与标语；面板的「恢复默认」会回到内置版本。实现是 [`src/kernel/persona-store.js`](src/kernel/persona-store.js) + [`src/kernel/persona.js`](src/kernel/persona.js)，内核每轮重新构建提示词，所以修改立即生效。
+
 ## 本地快速验证
 
 要求：**Node.js ≥ 20**（零运行时依赖，不需要 `npm install`）。
@@ -208,7 +223,8 @@ Animus/
 │  │  ├─ session.js           # 会话持久化
 │  │  ├─ providers.js         # 厂商/模型注册表、密钥掩码、模型发现
 │  │  ├─ protocols.js         # OpenAI Completions / Responses、Anthropic、Gemini 适配器
-│  │  ├─ persona.js           # 默认人格提示词
+│  │  ├─ persona-store.js     # 人格档案持久化
+│  │  ├─ persona.js           # 默认人格与系统提示词构建
 │  │  ├─ reflection.js        # 记忆压缩
 │  │  └─ options.js           # 配置默认值与解析
 │  ├─ api/server.js           # HTTP + SSE 适配层
@@ -235,6 +251,9 @@ Animus/
 | `POST` | `/api/providers/default` | 切换默认厂商/模型，可带 `reasoningEffort` |
 | `POST` | `/api/providers/test` | 测试连接（可用草稿 URL/Key/协议） |
 | `POST` | `/api/providers/models` | 拉取 `GET /models` 列表 |
+| `GET` | `/api/persona` | 读取人格档案 |
+| `PUT` | `/api/persona` | 保存人格档案 |
+| `POST` | `/api/persona/reset` | 恢复默认人格 |
 | `GET` | `/api/state` | 内在状态 + 最近记忆 |
 | `GET` | `/api/memories?q=&limit=` | 记忆检索 |
 | `GET` | `/api/sessions` | 会话列表 |
@@ -253,7 +272,7 @@ curl -N -X POST http://127.0.0.1:7788/api/chat \
 ## 开发与测试
 
 ```bash
-npm test              # 26 项：内核、厂商注册表、四种协议适配、端到端 SSE
+npm test              # 32 项：内核、人格、厂商、四种协议适配、端到端 SSE
 npm run dev           # 修改后自动重启
 npm run chat          # 终端对话
 npm run example       # 直接用内核，不经 HTTP
@@ -276,9 +295,10 @@ npm run check:secrets # 提交前密钥扫描
 - [x] **阶段一 · 唤醒**：大模型 API、流式输出、长期记忆、内在状态、本地部署
 - [x] **阶段二 · 内核化**：内核与 HTTP/面板解耦，注入式配置，可替换模型客户端与人格
 - [x] **阶段三 · 多模型**：自定义厂商、四种协议、模型发现与勾选、连接测试、运行时切换、推理强度
-- [ ] **阶段四 · 嵌入**：接入完整智能体项目，作为其记忆与模型层
-- [ ] **阶段五 · 自省**：独立于对话的思考循环，在无人时整理记忆、形成观点
-- [ ] **阶段六 · 生长**：人格参数随经历缓慢漂移，而不是固定提示词
+- [x] **阶段四 · 人格**：可编辑的身份、原则与表达风格，保存后下一轮生效
+- [ ] **阶段五 · 嵌入**：接入完整智能体项目，作为其记忆与模型层
+- [ ] **阶段六 · 自省**：独立于对话的思考循环，在无人时整理记忆、形成观点
+- [ ] **阶段七 · 生长**：人格参数随经历缓慢漂移，而不是固定提示词
 
 ## License
 

@@ -114,6 +114,38 @@ test('手动写入记忆与空消息校验', async () => {
   await assert.rejects(kernel.chat({ message: '还在吗' }), (err) => err.status === 409);
 });
 
+test('人格修改后下一轮系统提示词与健康信息同步更新', async () => {
+  const llm = new FakeLLM();
+  const dir = tempDir();
+  const kernel = createKernel({ dataDir: dir, llmClient: llm, reflection: false });
+
+  await kernel.chat({ message: '你好' });
+  assert.match(llm.seenMessages.at(-1)[0].content, /你是 Animus/);
+
+  const persona = kernel.updatePersona({
+    name: 'Mira',
+    tagline: '一个守夜的人',
+    description: '你在夜里保持清醒，也不假装自己无所不知。',
+    principles: ['只说实话', '会承认不知道'],
+    style: ['句子很短'],
+  });
+  assert.equal(persona.name, 'Mira');
+  assert.equal(kernel.health().name, 'Mira');
+  assert.equal(kernel.health().tagline, '一个守夜的人');
+
+  await kernel.chat({ message: '再说一次' });
+  const system = llm.seenMessages.at(-1)[0].content;
+  assert.match(system, /你是 Mira/);
+  assert.match(system, /只说实话/);
+  assert.match(system, /句子很短/);
+  assert.ok(fs.existsSync(path.join(dir, 'persona.json')));
+  kernel.close();
+
+  const reloaded = createKernel({ dataDir: dir, llmClient: new FakeLLM(), reflection: false });
+  assert.equal(reloaded.persona.get().name, 'Mira');
+  reloaded.close();
+});
+
 test('关闭内核会落盘待写入的数据', async () => {
   const dir = tempDir();
   const kernel = createKernel({ dataDir: dir, llmClient: new FakeLLM() });

@@ -26,6 +26,15 @@ export interface Identity {
   tagline?: string;
 }
 
+export interface Persona {
+  version?: number;
+  name: string;
+  tagline: string;
+  description: string;
+  principles: string[];
+  style: string[];
+}
+
 export interface MemoryEpisode {
   id: string;
   ts: number;
@@ -235,6 +244,7 @@ export interface VerifyResult {
 
 export interface SystemPromptContext {
   identity: Required<Identity>;
+  persona?: Persona;
   state: StateSnapshot;
   memories: MemoryEpisode[];
   session: Session;
@@ -328,6 +338,21 @@ export declare class ProviderError extends Error {
   constructor(message: string, status?: number);
 }
 
+export declare class PersonaError extends Error {
+  status: number;
+  constructor(message: string, status?: number);
+}
+
+export declare class PersonaStore {
+  constructor(options?: { dir?: string; seed?: Identity });
+  get(): Persona;
+  update(patch?: Partial<Persona>): Persona;
+  reset(): Persona;
+}
+
+export declare function normalizePersona(input?: Partial<Persona>): Persona;
+export declare const DEFAULT_PERSONA: Persona;
+
 export declare function publicProvider(provider: Provider): PublicProvider;
 export declare function maskKey(key: string): string;
 export declare const PROVIDER_PROTOCOLS: string[];
@@ -339,6 +364,7 @@ export declare function createProtocolClient(
 export declare class AnimusKernel {
   constructor(options?: KernelOptions);
   readonly identity: Required<Identity>;
+  readonly persona: PersonaStore;
   readonly llm: LLMClientLike | null;
   readonly memory: MemoryStore;
   readonly state: SelfState;
@@ -350,6 +376,8 @@ export declare class AnimusKernel {
   remember(episode?: Partial<MemoryEpisode> & { summary: string }): MemoryEpisode;
   recall(query: string, limit?: number): MemoryEpisode[];
   setDefaultModel(providerId: string, modelId: string, reasoningEffort?: string): ProviderDefault;
+  updatePersona(patch?: Partial<Persona>): Persona;
+  resetPersona(): Persona;
   updateProvider(id: string, patch: Partial<ProviderInput> & { newId?: string; clearApiKey?: boolean }): Provider;
   testModel(params: {
     providerId?: string;

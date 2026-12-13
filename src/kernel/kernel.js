@@ -3,6 +3,7 @@ import { MemoryStore } from './memory.js';
 import { SelfState } from './state.js';
 import { SessionStore } from './session.js';
 import { ProviderStore } from './providers.js';
+import { PersonaStore } from './persona-store.js';
 import { buildSystemPrompt } from './persona.js';
 import { summarizeExchange } from './reflection.js';
 import { resolveOptions } from './options.js';
@@ -38,7 +39,10 @@ export class AnimusKernel {
    */
   constructor(options = {}) {
     this.options = resolveOptions(options);
-    this.identity = this.options.identity;
+    this.persona = new PersonaStore({
+      dir: this.options.dataDir,
+      seed: this.options.identity,
+    });
     this.providers = new ProviderStore({
       dir: this.options.dataDir,
       seed: this.options.llm,
@@ -63,6 +67,16 @@ export class AnimusKernel {
 
   get dataDir() {
     return this.options.dataDir;
+  }
+
+  /** 当前人格的身份摘要；名称与标语随人格设置实时变化。 */
+  get identity() {
+    const persona = this.persona.get();
+    return {
+      name: persona.name,
+      tagline: persona.tagline,
+      version: this.options.identity.version,
+    };
   }
 
   /** 当前默认模型对应的客户端；未配置时返回 null。 */
@@ -149,6 +163,7 @@ export class AnimusKernel {
     const builder = this.options.systemPromptBuilder || buildSystemPrompt;
     const system = builder({
       identity: this.identity,
+      persona: this.persona.get(),
       state: this.state.snapshot(),
       memories: recalled,
       session,
@@ -286,6 +301,17 @@ export class AnimusKernel {
   setDefaultModel(providerId, modelId, reasoningEffort) {
     this._assertOpen();
     return this.providers.setDefault(providerId, modelId, reasoningEffort);
+  }
+
+  /** 更新人格档案，下一轮对话生效。 */
+  updatePersona(patch = {}) {
+    this._assertOpen();
+    return this.persona.update(patch);
+  }
+
+  resetPersona() {
+    this._assertOpen();
+    return this.persona.reset();
   }
 
   /** 更新厂商；若改了 Provider ID，同时迁移历史会话里的引用。 */

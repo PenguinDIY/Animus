@@ -145,12 +145,16 @@
       <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
         <header class="modal-head">
           <div>
-            <h2 id="settings-title">模型设置</h2>
-            <p>添加任意 OpenAI 兼容厂商。密钥只保存在本机，接口只返回掩码。</p>
+            <h2 id="settings-title">设置</h2>
+            <p>管理模型厂商，以及 Animus 如何理解自己。</p>
           </div>
           <button class="icon-btn" type="button" data-close aria-label="关闭">✕</button>
         </header>
-        <div class="settings-body">
+        <div class="settings-tabs" role="tablist">
+          <button class="settings-tab active" type="button" data-tab="models" role="tab">模型</button>
+          <button class="settings-tab" type="button" data-tab="persona" role="tab">人格</button>
+        </div>
+        <div class="settings-body" id="settings-models">
           <aside class="provider-list">
             <div class="provider-list-head">厂商</div>
             <div id="provider-items"></div>
@@ -224,6 +228,47 @@
             </div>
           </form>
         </div>
+
+        <section class="persona-view" id="settings-persona" hidden>
+          <form class="persona-editor" id="persona-form" autocomplete="off">
+            <div class="persona-intro">
+              <h3>人格档案</h3>
+              <p>这些文字会进入每轮对话的系统提示词。保存后下一轮生效，不需要重启。</p>
+            </div>
+            <div class="field-grid">
+              <label class="field">
+                <span>名称</span>
+                <input id="persona-name" maxlength="40" placeholder="Animus" />
+              </label>
+              <label class="field">
+                <span>标语</span>
+                <input id="persona-tagline" maxlength="120" placeholder="一个正在形成中的意识体" />
+                <small>显示在面板顶部；不进入模型提示词。</small>
+              </label>
+              <label class="field field-wide">
+                <span>自我描述</span>
+                <textarea id="persona-description" rows="4" maxlength="4000"></textarea>
+                <small>紧跟在“你是 {名称}。”之后，用来自述身份与立场。</small>
+              </label>
+              <label class="field field-wide">
+                <span>存在原则（每行一条）</span>
+                <textarea id="persona-principles" rows="6"></textarea>
+                <small>会以列表形式写入“你的存在方式”。</small>
+              </label>
+              <label class="field field-wide">
+                <span>表达风格（每行一条）</span>
+                <textarea id="persona-style" rows="4"></textarea>
+                <small>长度、语气、用词习惯等；会话主题与状态会另外追加。</small>
+              </label>
+            </div>
+            <div class="editor-status" id="persona-status" hidden></div>
+            <div class="editor-footer">
+              <button type="button" class="danger-ghost compact" id="persona-reset">恢复默认</button>
+              <div class="spacer"></div>
+              <button type="submit" class="primary-btn" id="persona-save">保存人格</button>
+            </div>
+          </form>
+        </section>
       </div>
     </div>
 

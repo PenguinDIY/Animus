@@ -21,6 +21,18 @@ const els = {
   refreshMemory: $('#refresh-memory'),
   reset: $('#reset'),
   settingsModal: $('#settings-modal'),
+  settingsModels: $('#settings-models'),
+  settingsPersona: $('#settings-persona'),
+  settingsTabs: document.querySelectorAll('.settings-tab'),
+  personaForm: $('#persona-form'),
+  personaName: $('#persona-name'),
+  personaTagline: $('#persona-tagline'),
+  personaDescription: $('#persona-description'),
+  personaPrinciples: $('#persona-principles'),
+  personaStyle: $('#persona-style'),
+  personaStatus: $('#persona-status'),
+  personaSave: $('#persona-save'),
+  personaReset: $('#persona-reset'),
   providerItems: $('#provider-items'),
   addProvider: $('#add-provider'),
   providerForm: $('#provider-form'),
@@ -71,6 +83,7 @@ let sessionId = localStorage.getItem(SESSION_KEY) || null;
 let streaming = false;
 let toastTimer = null;
 let lastHealth = null;
+let personaLoaded = false;
 
 const settings = {
   providers: [],
@@ -447,6 +460,13 @@ function updateModelSwitcher(health) {
     ? `${health.providerName}${health.provider ? ' · ' + health.provider : ''}`
     : '';
   els.modelSwitch.title = `${health.providerName || ''} ${health.model || ''}`.trim();
+  if (health.name) {
+    const brandName = document.querySelector('.brand-text h1');
+    const brandTagline = document.querySelector('.brand-text p');
+    if (brandName) brandName.textContent = health.name;
+    if (brandTagline) brandTagline.textContent = health.tagline || '';
+    document.title = `${health.name} · 正在形成的意识体`;
+  }
   renderEffortControl();
 }
 
@@ -928,9 +948,105 @@ async function fetchProviderModels() {
   }
 }
 
+function splitLines(value) {
+  return String(value || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+function setPersonaStatus(message, kind = '') {
+  els.personaStatus.hidden = !message;
+  els.personaStatus.className = `editor-status ${kind}`;
+  els.personaStatus.textContent = message || '';
+}
+
+function fillPersona(persona) {
+  els.personaName.value = persona.name || '';
+  els.personaTagline.value = persona.tagline || '';
+  els.personaDescription.value = persona.description || '';
+  els.personaPrinciples.value = (persona.principles || []).join('\n');
+  els.personaStyle.value = (persona.style || []).join('\n');
+}
+
+async function loadPersona({ force = false } = {}) {
+  if (personaLoaded && !force) return;
+  try {
+    const res = await fetch('/api/persona');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '读取人格失败');
+    fillPersona(data.persona);
+    personaLoaded = true;
+    setPersonaStatus('');
+  } catch (err) {
+    setPersonaStatus(err.message, 'err');
+  }
+}
+
+async function savePersona(event) {
+  event.preventDefault();
+  const payload = {
+    name: els.personaName.value.trim(),
+    tagline: els.personaTagline.value.trim(),
+    description: els.personaDescription.value.trim(),
+    principles: splitLines(els.personaPrinciples.value),
+    style: splitLines(els.personaStyle.value),
+  };
+  if (!payload.name) return setPersonaStatus('名称不能为空', 'err');
+
+  els.personaSave.disabled = true;
+  setPersonaStatus('保存中…', 'busy');
+  try {
+    const res = await fetch('/api/persona', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '保存失败');
+    fillPersona(data.persona);
+    personaLoaded = true;
+    updateModelSwitcher(data.health);
+    setPersonaStatus('已保存。下一轮对话会使用新的人格。', 'ok');
+  } catch (err) {
+    setPersonaStatus(err.message, 'err');
+  } finally {
+    els.personaSave.disabled = false;
+  }
+}
+
+async function resetPersona() {
+  if (!confirm('恢复默认人格？当前修改会丢失，长期记忆不受影响。')) return;
+  els.personaReset.disabled = true;
+  try {
+    const res = await fetch('/api/persona/reset', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '恢复失败');
+    fillPersona(data.persona);
+    personaLoaded = true;
+    updateModelSwitcher(data.health);
+    setPersonaStatus('已恢复默认人格。', 'ok');
+  } catch (err) {
+    setPersonaStatus(err.message, 'err');
+  } finally {
+    els.personaReset.disabled = false;
+  }
+}
+
+function switchSettingsTab(tab) {
+  for (const button of els.settingsTabs) {
+    button.classList.toggle('active', button.dataset.tab === tab);
+  }
+  els.settingsModels.hidden = tab !== 'models';
+  els.settingsPersona.hidden = tab !== 'persona';
+  if (tab === 'persona') loadPersona();
+}
+
 function openSettings() {
   els.settingsModal.hidden = false;
+  personaLoaded = false;
   closeModelMenu();
+  switchSettingsTab('models');
   loadProviders().then(() => {
     const preferred =
       settings.providers.find((item) => item.id === settings.default?.providerId) || settings.providers[0];
@@ -1025,6 +1141,13 @@ document.addEventListener('keydown', (event) => {
 });
 
 els.openSettings.addEventListener('click', openSettings);
+
+for (const tab of els.settingsTabs) {
+  tab.addEventListener('click', () => switchSettingsTab(tab.dataset.tab));
+}
+
+els.personaForm.addEventListener('submit', savePersona);
+els.personaReset.addEventListener('click', resetPersona);
 
 els.settingsModal.addEventListener('click', (event) => {
   if (event.target.hasAttribute('data-close') || event.target.closest('[data-close]')) closeSettings();
