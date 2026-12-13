@@ -1,6 +1,7 @@
 import http from 'node:http';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { publicProvider, PROVIDER_PROTOCOLS } from '../kernel/index.js';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -105,6 +106,73 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/api/providers') {
+        json(res, 200, {
+          providers: kernel.providers.list().map(publicProvider),
+          default: kernel.providers.rawDefault,
+          protocols: PROVIDER_PROTOCOLS,
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/providers') {
+        const body = await readJson(req);
+        const provider = kernel.providers.create(body);
+        json(res, 201, {
+          provider: publicProvider(provider),
+          default: kernel.providers.rawDefault,
+        });
+        return;
+      }
+
+      if (req.method === 'PATCH' && pathname === '/api/providers') {
+        const body = await readJson(req);
+        const { id, ...patch } = body;
+        const provider = kernel.providers.update(String(id || ''), patch);
+        json(res, 200, {
+          provider: publicProvider(provider),
+          default: kernel.providers.rawDefault,
+        });
+        return;
+      }
+
+      if (req.method === 'DELETE' && pathname === '/api/providers') {
+        const id = url.searchParams.get('id') || '';
+        kernel.providers.remove(id);
+        json(res, 200, { ok: true, default: kernel.providers.rawDefault });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/providers/default') {
+        const body = await readJson(req);
+        const def = kernel.setDefaultModel(String(body.providerId || ''), String(body.modelId || ''));
+        json(res, 200, { default: def, health: kernel.health() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/providers/test') {
+        const body = await readJson(req);
+        const result = await kernel.testModel({
+          providerId: body.providerId ? String(body.providerId) : undefined,
+          baseURL: body.baseURL ? String(body.baseURL) : undefined,
+          apiKey: body.apiKey ? String(body.apiKey) : undefined,
+          modelId: body.modelId ? String(body.modelId) : undefined,
+        });
+        json(res, 200, result);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/providers/models') {
+        const body = await readJson(req);
+        const models = await kernel.discoverModels({
+          providerId: body.providerId ? String(body.providerId) : undefined,
+          baseURL: body.baseURL ? String(body.baseURL) : undefined,
+          apiKey: body.apiKey ? String(body.apiKey) : undefined,
+        });
+        json(res, 200, { models });
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/api/state') {
         json(res, 200, {
           state: kernel.state.snapshot(),
@@ -145,6 +213,8 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
               content: message.content,
               ts: message.ts,
               reasoning: message.reasoning || '',
+              providerId: message.providerId || null,
+              modelId: message.modelId || null,
             })),
           },
         });
@@ -190,6 +260,9 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
                 case 'meta':
                   sseSend(res, 'meta', {
                     sessionId: event.sessionId,
+                    providerId: event.providerId,
+                    providerName: event.providerName,
+                    modelId: event.modelId,
                     model: event.model,
                     recalled: event.recalled,
                   });

@@ -26,7 +26,7 @@ async function main() {
   console.log(`
   ${c.amber('◉ ' + health.name)}  ${c.dim(health.tagline)}
   ${c.dim(`模型 ${health.model} @ ${health.providerHost}`)}
-  ${c.dim('输入 /exit 离开，/state 查看内在状态，/memory 查看记忆')}
+  ${c.dim('输入 /exit 离开，/state 查看内在状态，/memory 查看记忆，/model 切换厂商模型')}
 `);
 
   const rl = readline.createInterface({ input, output, terminal: true });
@@ -55,6 +55,34 @@ async function main() {
       if (!list.length) console.log(c.dim('（还没有记忆）'));
       for (const memory of list) {
         console.log(c.dim(`· ${new Date(memory.ts).toLocaleString()}  ${memory.summary}`));
+      }
+      continue;
+    }
+    if (message === '/model' || message.startsWith('/model ')) {
+      const arg = message.slice(6).trim();
+      if (!arg) {
+        const active = kernel.providers.rawDefault;
+        console.log(c.dim('厂商与模型：'));
+        for (const provider of kernel.providers.list()) {
+          for (const model of provider.models) {
+            const selected = active?.providerId === provider.id && active?.modelId === model.id;
+            console.log(c.dim(`  ${selected ? '●' : '○'} ${provider.id}:${model.id}  ${provider.name} · ${model.name}`));
+          }
+        }
+        console.log(c.dim('使用 /model <providerId>:<modelId> 切换'));
+        continue;
+      }
+      const [providerId, ...rest] = arg.split(':');
+      const modelId = rest.join(':');
+      if (!providerId || !modelId) {
+        console.log(c.dim('格式：/model <providerId>:<modelId>'));
+        continue;
+      }
+      try {
+        kernel.setDefaultModel(providerId, modelId);
+        console.log(c.dim(`已切换到 ${providerId}:${modelId}`));
+      } catch (err) {
+        console.error(`\x1b[31m× ${err.message}\x1b[0m`);
       }
       continue;
     }

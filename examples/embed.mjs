@@ -17,6 +17,9 @@ const message = process.argv.slice(2).join(' ') || '用一句话介绍你自己�
 let streamed = '';
 const result = await kernel.chat({
   message,
+  // 也可以临时指定厂商/模型，不影响全局默认：
+  // providerId: 'default',
+  // modelId: 'deepseek/deepseek-v4.1-flash',
   onEvent: (event) => {
     if (event.type === 'delta') {
       streamed += event.text;

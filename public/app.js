@@ -6,7 +6,11 @@ const els = {
   composer: $('#composer'),
   send: $('#send'),
   status: $('#status'),
-  modelPill: $('#model-pill'),
+  modelSwitch: $('#model-switch'),
+  activeModel: $('#active-model'),
+  activeProvider: $('#active-provider'),
+  modelMenu: $('#model-menu'),
+  openSettings: $('#open-settings'),
   mood: $('#mood'),
   turns: $('#turns'),
   memoryCount: $('#memory-count'),
@@ -14,12 +18,48 @@ const els = {
   memories: $('#memories'),
   refreshMemory: $('#refresh-memory'),
   reset: $('#reset'),
+  settingsModal: $('#settings-modal'),
+  providerItems: $('#provider-items'),
+  addProvider: $('#add-provider'),
+  providerForm: $('#provider-form'),
+  editorEmpty: $('#editor-empty'),
+  editorFields: $('#editor-fields'),
+  pName: $('#p-name'),
+  pId: $('#p-id'),
+  pIdHint: $('#p-id-hint'),
+  pBaseurl: $('#p-baseurl'),
+  pProtocol: $('#p-protocol'),
+  pKey: $('#p-key'),
+  pKeyHint: $('#p-key-hint'),
+  clearKey: $('#clear-key'),
+  modelRows: $('#model-rows'),
+  fetchModels: $('#fetch-models'),
+  addModelRow: $('#add-model-row'),
+  providerStatus: $('#provider-status'),
+  deleteProvider: $('#delete-provider'),
+  testProvider: $('#test-provider'),
+  saveProvider: $('#save-provider'),
 };
 
 const SESSION_KEY = 'animus.session';
+const PROTOCOL_LABELS = {
+  'openai-completions': 'OpenAI Chat Completions',
+};
+
 let sessionId = localStorage.getItem(SESSION_KEY) || null;
 let streaming = false;
 let toastTimer = null;
+
+const settings = {
+  providers: [],
+  default: null,
+  protocols: [],
+  editingId: null,
+  creating: false,
+  dirty: false,
+  clearKey: false,
+  defaultTouched: false,
+};
 
 /* ---------------- 基础工具 ---------------- */
 
@@ -121,9 +161,7 @@ function renderMemories(episodes, total) {
     return;
   }
   els.memories.innerHTML = episodes
-    .map(
-      (m) => `<li>${escapeHtml(m.summary)}<time>${formatTime(m.ts)}</time></li>`,
-    )
+    .map((m) => `<li>${escapeHtml(m.summary)}<time>${formatTime(m.ts)}</time></li>`)
     .join('');
 }
 
@@ -376,6 +414,376 @@ async function send(text) {
   }
 }
 
+/* ---------------- 模型切换 ---------------- */
+
+function updateModelSwitcher(health) {
+  if (!health) return;
+  els.activeModel.textContent = health.model || '未配置模型';
+  els.activeProvider.textContent = health.providerName
+    ? `${health.providerName}${health.provider ? ' · ' + health.provider : ''}`
+    : '';
+  els.modelSwitch.title = `${health.providerName || ''} ${health.model || ''}`.trim();
+}
+
+function closeModelMenu() {
+  els.modelMenu.hidden = true;
+}
+
+function renderModelMenu() {
+  if (!settings.providers.length) {
+    els.modelMenu.innerHTML =
+      '<div class="model-group-label">还没有配置模型</div><button type="button" class="model-option" data-open-settings="1">打开模型设置</button>';
+    return;
+  }
+  const current = settings.default;
+  els.modelMenu.innerHTML = settings.providers
+    .map(
+      (provider) => `
+        <div class="model-group-label">${escapeHtml(provider.name)}</div>
+        ${provider.models
+          .map(
+            (model) => `
+              <button type="button" class="model-option ${
+                current?.providerId === provider.id && current?.modelId === model.id ? 'active' : ''
+              }" data-provider="${escapeHtml(provider.id)}" data-model="${escapeHtml(model.id)}">
+                <span>${escapeHtml(model.name || model.id)}</span>
+                ${current?.providerId === provider.id && current?.modelId === model.id ? '<span class="check">✓</span>' : ''}
+              </button>`,
+          )
+          .join('')}
+      `,
+    )
+    .join('');
+}
+
+async function chooseDefaultModel(providerId, modelId) {
+  try {
+    const res = await fetch('/api/providers/default', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ providerId, modelId }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '切换失败');
+    settings.default = data.default;
+    updateModelSwitcher(data.health);
+    renderModelMenu();
+    renderProviderItems();
+    closeModelMenu();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+/* ---------------- 厂商设置 ---------------- */
+
+async function loadProviders() {
+  try {
+    const res = await fetch('/api/providers');
+    if (!res.ok) return;
+    const data = await res.json();
+    settings.providers = data.providers || [];
+    settings.default = data.default || null;
+    settings.protocols = data.protocols || ['openai-completions'];
+    fillProtocols();
+    renderProviderItems();
+    renderModelMenu();
+  } catch {
+    /* ignore */
+  }
+}
+
+function fillProtocols() {
+  const protocols = settings.protocols.length ? settings.protocols : ['openai-completions'];
+  els.pProtocol.innerHTML = protocols
+    .map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(PROTOCOL_LABELS[p] || p)}</option>`)
+    .join('');
+}
+
+function renderProviderItems() {
+  if (!settings.providers.length) {
+    els.providerItems.innerHTML = '<p class="provider-empty">还没有厂商</p>';
+    return;
+  }
+  els.providerItems.innerHTML = settings.providers
+    .map(
+      (provider) => `
+        <button type="button" class="provider-item ${settings.editingId === provider.id ? 'active' : ''}" data-provider="${escapeHtml(provider.id)}">
+          <b>${escapeHtml(provider.name)}</b>
+          <small>${provider.models.length} 个模型 · ${escapeHtml(provider.id)}</small>
+        </button>`,
+    )
+    .join('');
+}
+
+function setProviderStatus(message, kind = '') {
+  els.providerStatus.hidden = !message;
+  els.providerStatus.className = `editor-status ${kind}`;
+  els.providerStatus.textContent = message || '';
+}
+
+function markDirty() {
+  settings.dirty = true;
+}
+
+function modelRowHtml(model, checked) {
+  return `
+    <div class="model-row">
+      <input type="radio" name="default-model" ${checked ? 'checked' : ''} aria-label="设为默认模型" />
+      <input class="m-id" type="text" placeholder="模型 ID" value="${escapeHtml(model?.id || '')}" spellcheck="false" />
+      <input class="m-name" type="text" placeholder="显示名（可选）" value="${escapeHtml(model?.name || '')}" />
+      <input class="m-ctx" type="number" min="1" placeholder="上下文" value="${model?.contextWindow || ''}" />
+      <button type="button" class="row-remove" title="删除模型">×</button>
+    </div>`;
+}
+
+function renderModelRows(models, defaultModelId) {
+  const list = models?.length ? models : [{ id: '', name: '' }];
+  const chosen = defaultModelId || list[0]?.id;
+  els.modelRows.innerHTML = list
+    .map((model) => modelRowHtml(model, model.id ? model.id === chosen : list.indexOf(model) === 0))
+    .join('');
+}
+
+function selectProvider(id) {
+  const provider = settings.providers.find((item) => item.id === id);
+  if (!provider) return;
+  if (settings.dirty && !confirm('有未保存的修改，确定切换吗？')) return;
+
+  settings.creating = false;
+  settings.editingId = id;
+  settings.dirty = false;
+  settings.clearKey = false;
+  settings.defaultTouched = false;
+
+  els.editorEmpty.hidden = true;
+  els.editorFields.hidden = false;
+  els.pName.value = provider.name;
+  els.pId.value = provider.id;
+  els.pId.disabled = true;
+  els.pIdHint.textContent = '创建后不可修改';
+  els.pBaseurl.value = provider.baseURL;
+  els.pProtocol.value = provider.api;
+  els.pKey.value = '';
+  els.pKey.placeholder = provider.hasKey ? `已保存 ${provider.keyPreview}，留空保持不变` : '输入 API Key';
+  els.pKeyHint.textContent = provider.hasKey ? '密钥只保存在本机，接口只返回掩码。' : '尚未保存密钥。';
+  els.clearKey.hidden = !provider.hasKey;
+  els.deleteProvider.hidden = false;
+
+  const defaultId =
+    settings.default?.providerId === provider.id ? settings.default.modelId : provider.models[0]?.id;
+  renderModelRows(provider.models, defaultId);
+  setProviderStatus('');
+  renderProviderItems();
+  els.pName.focus();
+}
+
+function newProvider() {
+  if (settings.dirty && !confirm('有未保存的修改，确定新建吗？')) return;
+  settings.creating = true;
+  settings.editingId = null;
+  settings.dirty = false;
+  settings.clearKey = false;
+  settings.defaultTouched = false;
+
+  els.editorEmpty.hidden = true;
+  els.editorFields.hidden = false;
+  els.pName.value = '';
+  els.pId.value = '';
+  els.pId.disabled = false;
+  els.pIdHint.textContent = '留空将根据名称自动生成；创建后不可修改';
+  els.pBaseurl.value = '';
+  els.pProtocol.value = settings.protocols[0] || 'openai-completions';
+  els.pKey.value = '';
+  els.pKey.placeholder = '输入 API Key';
+  els.pKeyHint.textContent = '密钥只保存在本机，接口只返回掩码。';
+  els.clearKey.hidden = true;
+  els.deleteProvider.hidden = true;
+  renderModelRows([{ id: '', name: '' }], null);
+  setProviderStatus('');
+  renderProviderItems();
+  els.pName.focus();
+}
+
+function collectModels() {
+  return [...els.modelRows.querySelectorAll('.model-row')]
+    .map((row) => {
+      const id = row.querySelector('.m-id').value.trim();
+      const name = row.querySelector('.m-name').value.trim();
+      const contextWindow = Number(row.querySelector('.m-ctx').value);
+      return {
+        id,
+        name: name || id,
+        contextWindow: Number.isFinite(contextWindow) && contextWindow > 0 ? contextWindow : null,
+      };
+    })
+    .filter((model) => model.id);
+}
+
+function selectedModelId() {
+  const rows = [...els.modelRows.querySelectorAll('.model-row')];
+  const checked = rows.find((row) => row.querySelector('input[type="radio"]').checked);
+  const target = checked || rows[0];
+  return target?.querySelector('.m-id').value.trim() || '';
+}
+
+async function saveProvider(event) {
+  event.preventDefault();
+  const name = els.pName.value.trim();
+  const baseURL = els.pBaseurl.value.trim();
+  const models = collectModels();
+  if (!name) return setProviderStatus('请填写厂商名称', 'err');
+  if (!baseURL) return setProviderStatus('请填写 Base URL', 'err');
+  if (!models.length) return setProviderStatus('至少需要一个模型 ID', 'err');
+
+  const payload = { name, baseURL, models };
+  if (settings.creating) {
+    payload.api = els.pProtocol.value;
+    const id = els.pId.value.trim();
+    if (id) payload.id = id;
+    if (els.pKey.value.trim()) payload.apiKey = els.pKey.value.trim();
+  } else {
+    if (els.pKey.value.trim()) payload.apiKey = els.pKey.value.trim();
+    if (settings.clearKey) payload.clearApiKey = true;
+  }
+
+  els.saveProvider.disabled = true;
+  setProviderStatus('保存中…', 'busy');
+  try {
+    const chosenModelId = selectedModelId();
+    const shouldSetDefault = settings.defaultTouched && Boolean(chosenModelId);
+
+    const res = await fetch('/api/providers', {
+      method: settings.creating ? 'POST' : 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(settings.creating ? payload : { id: settings.editingId, ...payload }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '保存失败');
+
+    settings.dirty = false;
+    settings.clearKey = false;
+    await loadProviders();
+    selectProvider(data.provider.id);
+    if (chosenModelId) renderModelRows(data.provider.models, chosenModelId);
+    setProviderStatus('已保存。下一轮对话立即生效。', 'ok');
+
+    if (shouldSetDefault) {
+      await chooseDefaultModel(data.provider.id, chosenModelId);
+      setProviderStatus('已保存，并设为默认模型。下一轮对话立即生效。', 'ok');
+    }
+    const health = await (await fetch('/api/health')).json();
+    updateModelSwitcher(health);
+  } catch (err) {
+    setProviderStatus(err.message, 'err');
+  } finally {
+    els.saveProvider.disabled = false;
+  }
+}
+
+async function deleteProviderAction() {
+  if (!settings.editingId) return;
+  const provider = settings.providers.find((item) => item.id === settings.editingId);
+  if (!provider) return;
+  if (!confirm(`删除厂商「${provider.name}」？使用它的模型将不可用。`)) return;
+
+  els.deleteProvider.disabled = true;
+  try {
+    const res = await fetch(`/api/providers?id=${encodeURIComponent(provider.id)}`, { method: 'DELETE' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '删除失败');
+    settings.dirty = false;
+    settings.editingId = null;
+    await loadProviders();
+    const next = settings.providers.find((item) => item.id === settings.default?.providerId) || settings.providers[0];
+    if (next) selectProvider(next.id);
+    else newProvider();
+    const health = await (await fetch('/api/health')).json();
+    updateModelSwitcher(health);
+  } catch (err) {
+    setProviderStatus(err.message, 'err');
+  } finally {
+    els.deleteProvider.disabled = false;
+  }
+}
+
+async function testProviderAction() {
+  const modelId = selectedModelId();
+  if (!els.pBaseurl.value.trim()) return setProviderStatus('先填写 Base URL', 'err');
+  if (!modelId) return setProviderStatus('先填写至少一个模型 ID', 'err');
+
+  els.testProvider.disabled = true;
+  setProviderStatus('正在连接模型服务…', 'busy');
+  try {
+    const payload = {
+      baseURL: els.pBaseurl.value.trim(),
+      modelId,
+    };
+    if (settings.editingId) payload.providerId = settings.editingId;
+    if (els.pKey.value.trim()) payload.apiKey = els.pKey.value.trim();
+    const res = await fetch('/api/providers/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '测试失败');
+    setProviderStatus(`连接正常 · ${data.latencyMs}ms · ${data.model} · 回复「${data.text}」`, 'ok');
+  } catch (err) {
+    setProviderStatus(err.message, 'err');
+  } finally {
+    els.testProvider.disabled = false;
+  }
+}
+
+async function fetchProviderModels() {
+  if (!els.pBaseurl.value.trim()) return setProviderStatus('先填写 Base URL', 'err');
+  els.fetchModels.disabled = true;
+  setProviderStatus('正在拉取模型列表…', 'busy');
+  try {
+    const payload = { baseURL: els.pBaseurl.value.trim() };
+    if (settings.editingId) payload.providerId = settings.editingId;
+    if (els.pKey.value.trim()) payload.apiKey = els.pKey.value.trim();
+    const res = await fetch('/api/providers/models', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '拉取失败');
+
+    const existing = new Set(collectModels().map((model) => model.id));
+    const defaultId = selectedModelId();
+    const merged = collectModels();
+    for (const model of data.models) {
+      if (!existing.has(model.id)) merged.push(model);
+    }
+    renderModelRows(merged, defaultId || merged[0]?.id);
+    setProviderStatus(`发现 ${data.models.length} 个模型，已合并到列表；保存后生效。`, 'ok');
+  } catch (err) {
+    setProviderStatus(`${err.message}。可以手动填写模型 ID。`, 'err');
+  } finally {
+    els.fetchModels.disabled = false;
+  }
+}
+
+function openSettings() {
+  els.settingsModal.hidden = false;
+  closeModelMenu();
+  loadProviders().then(() => {
+    const preferred =
+      settings.providers.find((item) => item.id === settings.default?.providerId) || settings.providers[0];
+    if (preferred) selectProvider(preferred.id);
+    else newProvider();
+  });
+}
+
+function closeSettings() {
+  if (settings.dirty && !confirm('有未保存的修改，确定关闭吗？')) return;
+  settings.dirty = false;
+  els.settingsModal.hidden = true;
+}
+
 /* ---------------- 事件绑定 ---------------- */
 
 els.composer.addEventListener('submit', (event) => {
@@ -423,17 +831,97 @@ els.reset.addEventListener('click', async () => {
   location.reload();
 });
 
+els.modelSwitch.addEventListener('click', (event) => {
+  event.stopPropagation();
+  if (els.modelMenu.hidden) {
+    renderModelMenu();
+    els.modelMenu.hidden = false;
+  } else {
+    closeModelMenu();
+  }
+});
+
+els.modelMenu.addEventListener('click', (event) => {
+  const option = event.target.closest('.model-option');
+  if (!option) return;
+  if (option.dataset.openSettings) {
+    closeModelMenu();
+    openSettings();
+    return;
+  }
+  chooseDefaultModel(option.dataset.provider, option.dataset.model);
+});
+
+document.addEventListener('click', (event) => {
+  if (!els.modelMenu.hidden && !els.modelMenu.contains(event.target)) closeModelMenu();
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  if (!els.modelMenu.hidden) closeModelMenu();
+  else if (!els.settingsModal.hidden) closeSettings();
+});
+
+els.openSettings.addEventListener('click', openSettings);
+
+els.settingsModal.addEventListener('click', (event) => {
+  if (event.target.hasAttribute('data-close') || event.target.closest('[data-close]')) closeSettings();
+});
+
+els.providerItems.addEventListener('click', (event) => {
+  const item = event.target.closest('.provider-item');
+  if (item) selectProvider(item.dataset.provider);
+});
+
+els.addProvider.addEventListener('click', newProvider);
+els.providerForm.addEventListener('submit', saveProvider);
+
+els.providerForm.addEventListener('input', (event) => {
+  markDirty();
+  if (event.target === els.pKey) {
+    settings.clearKey = false;
+    els.clearKey.hidden = true;
+  }
+  if (event.target.matches('input[name="default-model"]')) settings.defaultTouched = true;
+});
+
+els.addModelRow.addEventListener('click', () => {
+  const wrap = document.createElement('div');
+  wrap.innerHTML = modelRowHtml({ id: '', name: '' }, false);
+  els.modelRows.appendChild(wrap.firstElementChild);
+  markDirty();
+});
+
+els.modelRows.addEventListener('click', (event) => {
+  const remove = event.target.closest('.row-remove');
+  if (!remove) return;
+  const rows = els.modelRows.querySelectorAll('.model-row');
+  if (rows.length <= 1) return setProviderStatus('至少保留一个模型', 'err');
+  remove.closest('.model-row').remove();
+  markDirty();
+});
+
+els.deleteProvider.addEventListener('click', deleteProviderAction);
+els.testProvider.addEventListener('click', testProviderAction);
+els.fetchModels.addEventListener('click', fetchProviderModels);
+
+els.clearKey.addEventListener('click', () => {
+  settings.clearKey = true;
+  els.clearKey.hidden = true;
+  els.pKeyHint.textContent = '保存后将清除已保存的密钥。';
+  markDirty();
+});
+
 /* ---------------- 启动 ---------------- */
 
 async function boot() {
   try {
     const [healthRes, stateRes] = await Promise.all([fetch('/api/health'), fetch('/api/state')]);
     const health = await healthRes.json();
-    els.modelPill.textContent = health.model || '未配置模型';
-    els.modelPill.title = `${health.baseURL || ''} · ${health.model || ''}`;
+    updateModelSwitcher(health);
     if (!health.hasKey) {
       setStatus('error', '未配置密钥');
-      showToast('尚未配置 LLM_API_KEY：复制 .env.example 为 .env 并填入密钥后重启。');
+      showToast('尚未配置模型密钥：点击右上角设置添加厂商，或复制 .env.example 为 .env。');
     } else {
       setStatus('online', '在线');
     }
@@ -446,6 +934,7 @@ async function boot() {
   } catch {
     setStatus('error', '服务未连接');
   }
+  await loadProviders();
   await restoreSession();
   els.input.focus();
 }

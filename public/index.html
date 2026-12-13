@@ -21,9 +21,35 @@
         </div>
       </div>
       <div class="topbar-right">
-        <span class="pill" id="model-pill" title="当前模型">—</span>
+        <button class="model-switch" id="model-switch" type="button" aria-haspopup="listbox">
+          <span class="model-switch-main">
+            <b id="active-model">—</b>
+            <small id="active-provider"></small>
+          </span>
+          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+            <path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+        </button>
+        <button class="icon-btn" id="open-settings" type="button" title="模型设置" aria-label="模型设置">
+          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+            <path
+              d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+            />
+            <path
+              d="M19.4 13.5a7.8 7.8 0 0 0 0-3l1.5-1.2-2-3.4-1.8.7a7.7 7.7 0 0 0-2.6-1.5L14.2 3h-4l-.3 2.1a7.7 7.7 0 0 0-2.6 1.5l-1.8-.7-2 3.4 1.5 1.2a7.8 7.8 0 0 0 0 3l-1.5 1.2 2 3.4 1.8-.7a7.7 7.7 0 0 0 2.6 1.5l.3 2.1h4l.3-2.1a7.7 7.7 0 0 0 2.6-1.5l1.8.7 2-3.4-1.5-1.2Z"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.3"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
         <span class="status" id="status"><i></i><span>连接中</span></span>
       </div>
+      <div class="model-menu" id="model-menu" role="listbox" hidden></div>
     </header>
 
     <main class="layout">
@@ -109,6 +135,76 @@
         <p class="fineprint">面板只是内核 HTTP API 的一个测试客户端 · 对话会发送至你配置的模型服务 · 记忆仅存储在这台机器</p>
       </section>
     </main>
+
+    <div class="modal" id="settings-modal" hidden>
+      <div class="modal-backdrop" data-close></div>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <header class="modal-head">
+          <div>
+            <h2 id="settings-title">模型设置</h2>
+            <p>添加任意 OpenAI 兼容厂商。密钥只保存在本机，接口只返回掩码。</p>
+          </div>
+          <button class="icon-btn" type="button" data-close aria-label="关闭">✕</button>
+        </header>
+        <div class="settings-body">
+          <aside class="provider-list">
+            <div class="provider-list-head">厂商</div>
+            <div id="provider-items"></div>
+            <button class="provider-add" id="add-provider" type="button">＋ 添加厂商</button>
+          </aside>
+          <form class="provider-editor" id="provider-form" autocomplete="off">
+            <div class="editor-empty" id="editor-empty">选择一个厂商，或添加新的。</div>
+            <div id="editor-fields" hidden>
+              <div class="field-grid">
+                <label class="field">
+                  <span>名称</span>
+                  <input id="p-name" maxlength="80" placeholder="例如：我的网关" />
+                </label>
+                <label class="field">
+                  <span>Provider ID</span>
+                  <input id="p-id" maxlength="40" placeholder="my-gateway" spellcheck="false" />
+                  <small id="p-id-hint">创建后不可修改</small>
+                </label>
+                <label class="field field-wide">
+                  <span>Base URL</span>
+                  <input id="p-baseurl" placeholder="https://gateway.example/v1" spellcheck="false" />
+                </label>
+                <label class="field">
+                  <span>协议</span>
+                  <select id="p-protocol"></select>
+                </label>
+                <label class="field">
+                  <span>API Key</span>
+                  <input id="p-key" type="password" placeholder="留空则保持不变" autocomplete="new-password" />
+                  <small id="p-key-hint"></small>
+                  <button type="button" class="link-btn" id="clear-key" hidden>清除已保存密钥</button>
+                </label>
+              </div>
+
+              <div class="models-head">
+                <div>
+                  <h3>模型</h3>
+                  <p>选中一项设为默认；至少保留一个。</p>
+                </div>
+                <div class="models-actions">
+                  <button type="button" class="mini" id="fetch-models">拉取模型列表</button>
+                  <button type="button" class="mini" id="add-model-row">＋ 模型</button>
+                </div>
+              </div>
+              <div class="model-rows" id="model-rows"></div>
+
+              <div class="editor-status" id="provider-status" hidden></div>
+              <div class="editor-footer">
+                <button type="button" class="danger-ghost compact" id="delete-provider">删除厂商</button>
+                <div class="spacer"></div>
+                <button type="button" class="ghost-btn" id="test-provider">测试连接</button>
+                <button type="submit" class="primary-btn" id="save-provider">保存</button>
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
 
     <script src="/app.js" type="module"></script>
   </body>

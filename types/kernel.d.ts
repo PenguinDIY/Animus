@@ -56,6 +56,8 @@ export interface SessionMessage {
   content: string;
   ts: number;
   reasoning?: string;
+  providerId?: string | null;
+  modelId?: string | null;
 }
 
 export interface Session {
@@ -71,6 +73,44 @@ export interface SessionSummary {
   title: string;
   updatedAt: number;
   messages: number;
+}
+
+export interface ProviderModel {
+  id: string;
+  name: string;
+  contextWindow: number | null;
+  maxTokens: number | null;
+}
+
+export interface Provider {
+  id: string;
+  name: string;
+  baseURL: string;
+  apiKey: string;
+  api: string;
+  models: ProviderModel[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** 对外暴露的厂商描述：绝不包含 apiKey。 */
+export interface PublicProvider extends Omit<Provider, 'apiKey'> {
+  hasKey: boolean;
+  keyPreview: string;
+}
+
+export interface ProviderDefault {
+  providerId: string;
+  modelId: string;
+}
+
+export interface ProviderInput {
+  id?: string;
+  name: string;
+  baseURL: string;
+  apiKey?: string;
+  api?: string;
+  models: Array<Partial<ProviderModel> & { id: string }>;
 }
 
 export interface ChatMessage {
@@ -116,6 +156,9 @@ export type KernelEvent =
   | {
       type: 'meta';
       sessionId: string;
+      providerId: string;
+      providerName: string;
+      modelId: string;
       model: string;
       recalled: Array<Pick<MemoryEpisode, 'id' | 'summary' | 'ts'> & { score?: number }>;
     }
@@ -137,10 +180,15 @@ export interface ChatParams {
   signal?: AbortSignal;
   onEvent?: (event: KernelEvent) => void;
   reflect?: boolean;
+  /** 仅覆盖本轮使用的厂商，不改变全局默认 */
+  providerId?: string;
+  modelId?: string;
 }
 
 export interface ChatResult {
   sessionId: string;
+  providerId: string;
+  modelId: string;
   content: string;
   reasoning: string;
   usage: Record<string, unknown> | null;
@@ -157,10 +205,13 @@ export interface KernelHealth {
   version: string;
   tagline: string;
   uptimeSec: number;
+  provider: string | null;
+  providerName: string;
   model: string;
   baseURL: string;
   providerHost: string;
   hasKey: boolean;
+  providers: number;
   reflection: boolean;
   memories: number;
   turns: number;
@@ -189,7 +240,10 @@ export interface KernelOptions {
   reflection?: boolean;
   identity?: Identity;
   systemPromptBuilder?: (context: SystemPromptContext) => string;
+  /** 所有厂商共用一个客户端，主要用于测试 */
   llmClient?: LLMClientLike;
+  /** 按厂商配置创建客户端 */
+  clientFactory?: (config: LLMOptions & { model: string; api?: string }) => LLMClientLike;
   clock?: () => number;
   logger?: Partial<Console>;
 }
@@ -247,18 +301,54 @@ export declare class SessionStore {
   flush(): void;
 }
 
+export declare class ProviderStore {
+  constructor(options?: { dir?: string; seed?: LLMOptions; clock?: () => number });
+  readonly rawDefault: ProviderDefault | null;
+  list(): Provider[];
+  get(id: string): Provider | undefined;
+  create(input: ProviderInput): Provider;
+  update(id: string, patch: Partial<ProviderInput> & { clearApiKey?: boolean }): Provider;
+  remove(id: string): void;
+  setDefault(providerId: string, modelId: string): ProviderDefault;
+  resolve(options?: { providerId?: string; modelId?: string }): { provider: Provider; model: ProviderModel } | null;
+  discoverModels(options: { baseURL?: string; apiKey?: string }): Promise<Array<{ id: string; name: string }>>;
+  flush(): void;
+}
+
+export declare class ProviderError extends Error {
+  status: number;
+  constructor(message: string, status?: number);
+}
+
+export declare function publicProvider(provider: Provider): PublicProvider;
+export declare function maskKey(key: string): string;
+export declare const PROVIDER_PROTOCOLS: string[];
+
 export declare class AnimusKernel {
   constructor(options?: KernelOptions);
   readonly identity: Required<Identity>;
-  readonly llm: LLMClientLike;
+  readonly llm: LLMClientLike | null;
   readonly memory: MemoryStore;
   readonly state: SelfState;
   readonly sessions: SessionStore;
+  readonly providers: ProviderStore;
   readonly dataDir: string;
   health(): KernelHealth;
   chat(params: ChatParams): Promise<ChatResult>;
   remember(episode?: Partial<MemoryEpisode> & { summary: string }): MemoryEpisode;
   recall(query: string, limit?: number): MemoryEpisode[];
+  setDefaultModel(providerId: string, modelId: string): ProviderDefault;
+  testModel(params: {
+    providerId?: string;
+    baseURL?: string;
+    apiKey?: string;
+    modelId?: string;
+  }): Promise<VerifyResult>;
+  discoverModels(params: {
+    providerId?: string;
+    baseURL?: string;
+    apiKey?: string;
+  }): Promise<Array<{ id: string; name: string }>>;
   verify(): Promise<VerifyResult>;
   flush(): void;
   close(): void;

@@ -2,6 +2,7 @@ import { LLMClient } from './llm.js';
 import { MemoryStore } from './memory.js';
 import { SelfState } from './state.js';
 import { SessionStore } from './session.js';
+import { ProviderStore } from './providers.js';
 import { buildSystemPrompt } from './persona.js';
 import { summarizeExchange } from './reflection.js';
 import { resolveOptions } from './options.js';
@@ -19,25 +20,32 @@ export class KernelError extends Error {
  *
  * 只负责三件事：调用大模型、维护长期记忆、维护会话与内在状态。
  * 它不依赖 HTTP、不读取环境变量、不引用任何 UI；所有配置由调用方注入。
- * HTTP API、终端、未来的智能体主循环都应作为它的上层消费者。
+ * 厂商与模型来自本地 ProviderStore，可在运行时切换，无需重启。
  */
 export class AnimusKernel {
   /**
    * @param {object} [options]
-   * @param {string} [options.dataDir] 记忆与会话的存储目录
-   * @param {object} [options.llm] { baseURL, apiKey, model, temperature, maxTokens, timeoutMs }
+   * @param {string} [options.dataDir] 记忆、会话、厂商配置的存储目录
+   * @param {object} [options.llm] 首次运行时的种子厂商 { baseURL, apiKey, model, ... }
    * @param {object} [options.memory] { maxEpisodes, recallLimit }
    * @param {object} [options.session] { maxMessages, maxSessions }
    * @param {boolean} [options.reflection] 是否在每轮后沉淀记忆
    * @param {object} [options.identity] { name, version, tagline }
    * @param {Function} [options.systemPromptBuilder] 自定义人格提示词构建器
-   * @param {object} [options.llmClient] 注入自定义模型客户端（需实现 stream/complete）
+   * @param {object} [options.llmClient] 注入单一模型客户端（所有厂商共用，主要用于测试）
+   * @param {Function} [options.clientFactory] 按厂商创建客户端的工厂
    * @param {Function} [options.clock]
    */
   constructor(options = {}) {
     this.options = resolveOptions(options);
     this.identity = this.options.identity;
-    this.llm = options.llmClient || new LLMClient(this.options.llm);
+    this.providers = new ProviderStore({
+      dir: this.options.dataDir,
+      seed: this.options.llm,
+      clock: this.options.clock,
+    });
+    this.clientFactory = options.clientFactory || ((config) => new LLMClient(config));
+    this._injectedClient = options.llmClient || null;
     this.memory = new MemoryStore({
       dir: this.options.dataDir,
       ...this.options.memory,
@@ -57,22 +65,76 @@ export class AnimusKernel {
     return this.options.dataDir;
   }
 
+  /** 当前默认模型对应的客户端；未配置时返回 null。 */
+  get llm() {
+    if (this._injectedClient) return this._injectedClient;
+    let target = null;
+    try {
+      target = this.providers.resolve();
+    } catch {
+      target = null;
+    }
+    return target ? this._clientFor(target.provider, target.model.id) : null;
+  }
+
   _assertOpen() {
     if (this._closed) throw new KernelError('内核已关闭', 409);
   }
 
+  _clientFor(provider, modelId) {
+    if (this._injectedClient) return this._injectedClient;
+    return this.clientFactory({
+      baseURL: provider.baseURL,
+      apiKey: provider.apiKey,
+      api: provider.api,
+      model: modelId,
+      temperature: this.options.llm.temperature,
+      maxTokens: this.options.llm.maxTokens,
+      timeoutMs: this.options.llm.timeoutMs,
+    });
+  }
+
+  _targetFor({ providerId, modelId } = {}) {
+    const target = this.providers.resolve({ providerId, modelId });
+    if (!target) throw new KernelError('尚未配置可用模型，请先在设置中添加厂商', 409);
+    return target;
+  }
+
   /** 不包含密钥的运行摘要，可直接暴露给健康检查。 */
   health() {
+    const client = this._injectedClient;
+    let target = null;
+    if (!client) {
+      try {
+        target = this.providers.resolve();
+      } catch {
+        target = null;
+      }
+    }
+    const provider = target?.provider;
+    const model = target?.model;
+
+    let providerHost = 'unknown';
+    const baseURL = client?.baseURL || provider?.baseURL || '';
+    try {
+      providerHost = new URL(baseURL).host;
+    } catch {
+      /* ignore */
+    }
+
     return {
       ok: true,
       name: this.identity.name,
       version: this.identity.version,
       tagline: this.identity.tagline,
       uptimeSec: Math.round((this.options.clock() - this.createdAt) / 1000),
-      model: this.llm.model || this.options.llm.model,
-      baseURL: this.llm.baseURL || this.options.llm.baseURL,
-      providerHost: this.llm.providerHost || 'unknown',
-      hasKey: Boolean(this.llm.hasKey ?? this.options.llm.apiKey),
+      provider: provider?.id || (client ? 'injected' : null),
+      providerName: provider?.name || (client ? '注入客户端' : ''),
+      model: client?.model || model?.id || '',
+      baseURL,
+      providerHost,
+      hasKey: client ? Boolean(client.hasKey) : Boolean(provider?.apiKey),
+      providers: this.providers.list().length,
       reflection: this.options.reflection,
       memories: this.memory.size,
       turns: this.state.snapshot().turns,
@@ -97,21 +159,23 @@ export class AnimusKernel {
    * 进行一轮对话。
    *
    * 通过 onEvent 实时推送：meta / reasoning / delta / state / done / memory。
-   * 返回完整结果，便于不关心流式细节的调用方直接使用。
-   *
-   * @param {object} params
-   * @param {string} [params.sessionId] 省略则新建会话
-   * @param {string} params.message
-   * @param {AbortSignal} [params.signal]
-   * @param {(event: object) => void} [params.onEvent]
-   * @param {boolean} [params.reflect] 覆盖全局的反思开关
-   * @returns {Promise<object>}
+   * 传入 providerId / modelId 可临时覆盖默认模型，不改变全局设置。
    */
-  async chat({ sessionId, message, signal, onEvent, reflect = this.options.reflection } = {}) {
+  async chat({
+    sessionId,
+    message,
+    signal,
+    onEvent,
+    reflect = this.options.reflection,
+    providerId,
+    modelId,
+  } = {}) {
     this._assertOpen();
     const userText = String(message ?? '').trim();
     if (!userText) throw new KernelError('消息不能为空', 400);
 
+    const target = this._targetFor({ providerId, modelId });
+    const client = this._clientFor(target.provider, target.model.id);
     const session = this.sessions.ensure(sessionId ? String(sessionId) : undefined);
     const recalled = this.memory.recall(userText);
     const messages = this._buildMessages({ session, userText, recalled });
@@ -129,7 +193,10 @@ export class AnimusKernel {
     emit({
       type: 'meta',
       sessionId: session.id,
-      model: this.llm.model || this.options.llm.model,
+      providerId: target.provider.id,
+      providerName: target.provider.name,
+      modelId: target.model.id,
+      model: client.model || target.model.id,
       recalled: recalled.map((memory) => ({
         id: memory.id,
         summary: memory.summary,
@@ -138,7 +205,7 @@ export class AnimusKernel {
       })),
     });
 
-    const result = await this.llm.stream(messages, {
+    const result = await client.stream(messages, {
       signal,
       onReasoning: (text) => emit({ type: 'reasoning', text }),
       onContent: (text) => emit({ type: 'delta', text }),
@@ -146,6 +213,8 @@ export class AnimusKernel {
 
     this.sessions.append(session, 'assistant', result.content, {
       reasoning: result.reasoning ? result.reasoning.slice(0, 8000) : undefined,
+      providerId: target.provider.id,
+      modelId: target.model.id,
     });
     const nextState = this.state.observe(userText, result.content);
     emit({ type: 'state', state: nextState });
@@ -161,7 +230,7 @@ export class AnimusKernel {
     if (reflect && result.content) {
       try {
         const summarized = await summarizeExchange({
-          llm: this.llm,
+          llm: client,
           userText,
           assistantText: result.content,
         });
@@ -181,6 +250,8 @@ export class AnimusKernel {
 
     return {
       sessionId: session.id,
+      providerId: target.provider.id,
+      modelId: target.model.id,
       content: result.content,
       reasoning: result.reasoning,
       usage: result.usage,
@@ -204,11 +275,97 @@ export class AnimusKernel {
     return this.memory.recall(query, limit);
   }
 
-  /** 用一次真实调用自检模型链路。 */
+  setDefaultModel(providerId, modelId) {
+    this._assertOpen();
+    return this.providers.setDefault(providerId, modelId);
+  }
+
+  /** 测试某个厂商/模型，可使用表单里的草稿配置。 */
+  async testModel({ providerId, baseURL, apiKey, modelId } = {}) {
+    this._assertOpen();
+    let url;
+    let key;
+    let model;
+
+    if (providerId) {
+      const stored = this.providers.get(providerId);
+      if (!stored) throw new KernelError('厂商不存在', 404);
+      url = baseURL || stored.baseURL;
+      key = apiKey || stored.apiKey;
+      model = modelId || stored.models[0]?.id;
+    } else if (baseURL) {
+      // 新建厂商的草稿：不回退到当前默认厂商的密钥
+      url = baseURL;
+      key = apiKey || '';
+      model = modelId || this.providers.resolve()?.model.id;
+    } else {
+      const active = this.providers.resolve();
+      if (!active) throw new KernelError('尚未配置可用模型', 409);
+      url = active.provider.baseURL;
+      key = apiKey || active.provider.apiKey;
+      model = modelId || active.model.id;
+    }
+
+    if (!url) throw new KernelError('缺少 Base URL', 400);
+    if (!model) throw new KernelError('缺少模型 ID', 400);
+
+    const client = this._injectedClient || this.clientFactory({
+      baseURL: url,
+      apiKey: key,
+      model,
+      temperature: 0,
+      maxTokens: 16,
+      timeoutMs: this.options.llm.timeoutMs,
+    });
+    const started = this.options.clock();
+    const result = await client.complete(
+      [
+        { role: 'system', content: '你是连接测试助手，只回复“在线”。' },
+        { role: 'user', content: '请回复：在线' },
+      ],
+      { temperature: 0, maxTokens: 16 },
+    );
+    const text = (result.content || result.reasoning).trim();
+    if (!text) throw new KernelError('模型返回了空内容', 502);
+    return {
+      ok: true,
+      latencyMs: this.options.clock() - started,
+      text: text.slice(0, 120),
+      model: result.model || model,
+      usage: result.usage,
+    };
+  }
+
+  /** 拉取某个厂商的模型列表；apiKey 为空时使用已保存的密钥。 */
+  async discoverModels({ providerId, baseURL, apiKey } = {}) {
+    this._assertOpen();
+    let url;
+    let key = '';
+
+    if (providerId) {
+      const stored = this.providers.get(providerId);
+      if (!stored) throw new KernelError('厂商不存在', 404);
+      url = baseURL || stored.baseURL;
+      key = apiKey || stored.apiKey;
+    } else if (baseURL) {
+      url = baseURL;
+      key = apiKey || '';
+    } else {
+      const active = this.providers.resolve();
+      if (!active) throw new KernelError('尚未配置可用模型', 409);
+      url = active.provider.baseURL;
+      key = apiKey || active.provider.apiKey;
+    }
+    return this.providers.discoverModels({ baseURL: url, apiKey: key });
+  }
+
+  /** 用一次真实调用自检默认模型链路。 */
   async verify() {
     this._assertOpen();
+    const client = this.llm;
+    if (!client) throw new KernelError('尚未配置可用模型', 409);
     const started = this.options.clock();
-    const result = await this.llm.complete(
+    const result = await client.complete(
       [
         { role: 'system', content: '你是健康检查助手，只回复“在线”。' },
         { role: 'user', content: '请回复：在线' },
@@ -230,6 +387,7 @@ export class AnimusKernel {
   flush() {
     this.memory.flush();
     this.sessions.flush();
+    this.providers.flush();
   }
 
   close() {

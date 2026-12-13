@@ -14,6 +14,7 @@ const health = kernel.health();
 console.log('Animus 内核自检');
 console.log('─'.repeat(46));
 console.log(`接口    ${health.baseURL}`);
+console.log(`厂商    ${health.providerName} (${health.provider})`);
 console.log(`模型    ${health.model}`);
 console.log(`密钥    ${health.hasKey ? '已配置' : '未配置'}`);
 console.log(`数据    ${kernel.dataDir}`);

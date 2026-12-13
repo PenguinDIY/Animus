@@ -124,3 +124,54 @@ test('关闭内核会落盘待写入的数据', async () => {
   const raw = JSON.parse(fs.readFileSync(path.join(dir, 'memories.json'), 'utf8'));
   assert.equal(raw.episodes.length, 1);
 });
+
+test('运行时可切换厂商与模型，并可单次覆盖', async () => {
+  const record = [];
+  const clientFactory = (config) => ({
+    model: config.model,
+    baseURL: config.baseURL,
+    hasKey: Boolean(config.apiKey),
+    async stream(messages, options = {}) {
+      record.push(config.model);
+      options.onContent?.(`来自 ${config.model}`);
+      return {
+        content: `来自 ${config.model}`,
+        reasoning: '',
+        usage: null,
+        finishReason: 'stop',
+        model: config.model,
+      };
+    },
+    async complete() {
+      return { content: '{"summary":"ok","keywords":[],"salience":0.5}', usage: null, model: config.model };
+    },
+  });
+
+  const kernel = createKernel({
+    dataDir: tempDir(),
+    llm: { baseURL: 'https://a.example/v1', apiKey: 'key-a', model: 'model-a' },
+    clientFactory,
+    reflection: false,
+  });
+  kernel.providers.create({
+    id: 'b-provider',
+    name: '厂商 B',
+    baseURL: 'https://b.example/v1',
+    apiKey: 'key-b',
+    models: [{ id: 'model-b' }],
+  });
+
+  kernel.setDefaultModel('b-provider', 'model-b');
+  assert.equal(kernel.health().provider, 'b-provider');
+  assert.equal(kernel.health().model, 'model-b');
+
+  const viaDefault = await kernel.chat({ message: '你好' });
+  assert.equal(viaDefault.content, '来自 model-b');
+  assert.equal(viaDefault.providerId, 'b-provider');
+
+  const viaOverride = await kernel.chat({ message: '换回来', providerId: 'default', modelId: 'model-a' });
+  assert.equal(viaOverride.content, '来自 model-a');
+  assert.deepEqual(record, ['model-b', 'model-a']);
+  kernel.close();
+});
+

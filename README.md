@@ -33,7 +33,8 @@
 
 - **内核不读 `process.env`、不监听端口、不引用 UI。** 配置由调用方注入。
 - 模型客户端是 `LLMClientLike`（`stream` / `complete` 两个方法），可以替换成任意提供方或测试替身。
-- 记忆、状态、会话都是普通 JSON 文件，路径可配置，方便挂载到更大的项目。
+- 厂商与模型由内核的 `ProviderStore` 管理，运行时可增删改、切换，无需重启。
+- 记忆、状态、会话、厂商配置都是普通 JSON 文件，路径可配置，方便挂载到更大的项目。
 - 面板只通过公开 HTTP 接口访问内核；删掉面板不影响内核。
 
 ## 作为模块使用
@@ -99,6 +100,8 @@ const kernel = createKernel({
 
 ### 替换模型提供方
 
+单次注入自定义客户端（测试或特殊提供方）：
+
 ```js
 const kernel = createKernel({
   llmClient: {
@@ -111,7 +114,30 @@ const kernel = createKernel({
 });
 ```
 
-完整可运行示例见 [`examples/embed.mjs`](examples/embed.mjs)：`npm run example -- "你好"`，不启动 HTTP。
+更常见的方式是使用内置的多厂商注册表，见下一节。完整可运行示例见 [`examples/embed.mjs`](examples/embed.mjs)：`npm run example -- "你好"`，不启动 HTTP。
+
+## 模型配置（自定义厂商）
+
+面板右上角齿轮 → **模型设置**。保存后下一轮对话立即生效，不需要重启。
+
+![模型设置](docs/settings.png)
+
+顶部模型选择器可以在已配置的厂商/模型之间即时切换：
+
+![模型切换](docs/model-menu.png)
+
+支持：
+
+- 添加任意 **OpenAI Chat Completions** 兼容端点：中转站、公司网关、Ollama、vLLM、其他云厂商。
+- 一个厂商下配置多个模型，单选设为默认；顶部模型选择器随时切换。
+- 从 `GET {baseURL}/models` 拉取可用模型并合并到列表；接口不支持时手动填写即可。
+- 测试连接：使用表单里的草稿（URL / Key / 模型）或已保存的密钥。
+- 密钥只写入本机，`GET /api/providers` 只返回 `hasKey` 与掩码预览，例如 `user_…8Rn1`；完整密钥永不出现在响应、日志或前端代码里。
+- Provider ID 创建后不可修改（会话记录与默认模型通过它引用厂商）。
+
+配置保存在 `data/providers.json`（git 忽略，POSIX 下 0600）。**首次启动**会用 `.env` 的 `LLM_*` 生成一个「默认厂商」并落盘；之后就以内核注册表为准，改 `.env` 不再覆盖已有配置。想重新用 `.env` 播种，删除 `data/providers.json` 后重启即可。
+
+当前实现只提供 `openai-completions` 协议；协议字段已按 DSH 的 provider 结构保留，后续可扩展 Responses / Anthropic Messages。
 
 ## 本地快速验证
 
@@ -130,7 +156,7 @@ Windows 也可以运行 `./scripts/start.ps1`。
 
 ### 配置
 
-`.env` 中的关键项（内核侧同名配置可直接注入）：
+`.env` 只在**首次启动**作为种子生成默认厂商（内核侧同名配置也可直接注入）：
 
 ```ini
 LLM_BASE_URL=https://api.commandcode.ai/provider/v1
@@ -139,7 +165,7 @@ LLM_API_KEY=sk-...
 ANIMUS_PORT=7788
 ```
 
-任何 OpenAI 兼容服务都可以替换：
+任何 OpenAI 兼容服务都可以直接填入种子，或启动后在面板里添加：
 
 | 服务 | `LLM_BASE_URL` | `LLM_MODEL` |
 | --- | --- | --- |
@@ -177,6 +203,7 @@ Animus/
 │  │  ├─ memory.js            # 长期记忆、分词、召回打分
 │  │  ├─ state.js             # 内在状态
 │  │  ├─ session.js           # 会话持久化
+│  │  ├─ providers.js         # 厂商/模型注册表、密钥掩码、模型发现
 │  │  ├─ persona.js           # 默认人格提示词
 │  │  ├─ reflection.js        # 记忆压缩
 │  │  └─ options.js           # 配置默认值与解析
@@ -188,7 +215,7 @@ Animus/
 ├─ scripts/                   # cli / verify / check-secrets
 ├─ types/                     # 公共 TypeScript 声明
 ├─ tests/                     # node:test
-├─ data/                      # 运行时记忆与会话（git 忽略）
+├─ data/                      # 运行时记忆、会话、厂商配置（git 忽略）
 └─ .env.example
 ```
 
@@ -197,6 +224,13 @@ Animus/
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` | `/api/health` | 内核与模型状态（不含密钥） |
+| `GET` | `/api/providers` | 厂商列表（密钥仅掩码）与默认模型 |
+| `POST` | `/api/providers` | 新建厂商 |
+| `PATCH` | `/api/providers` | 修改厂商；`apiKey` 留空保持，`clearApiKey` 清除 |
+| `DELETE` | `/api/providers?id=` | 删除厂商 |
+| `POST` | `/api/providers/default` | 切换默认厂商/模型 |
+| `POST` | `/api/providers/test` | 测试连接（可用草稿 URL/Key） |
+| `POST` | `/api/providers/models` | 拉取 `GET /models` 列表 |
 | `GET` | `/api/state` | 内在状态 + 最近记忆 |
 | `GET` | `/api/memories?q=&limit=` | 记忆检索 |
 | `GET` | `/api/sessions` | 会话列表 |
@@ -215,7 +249,7 @@ curl -N -X POST http://127.0.0.1:7788/api/chat \
 ## 开发与测试
 
 ```bash
-npm test              # 14 项：内核单元、持久化、注入人格、端到端 SSE
+npm test              # 20 项：内核、厂商注册表、持久化、端到端 SSE
 npm run dev           # 修改后自动重启
 npm run chat          # 终端对话
 npm run example       # 直接用内核，不经 HTTP
@@ -227,6 +261,7 @@ npm run check:secrets # 提交前密钥扫描
 ## 安全与隐私
 
 - `.env`、`data/` 均在 `.gitignore` 中；仓库只提交 `.env.example`。
+- 厂商密钥写入 `data/providers.json`（本机、git 忽略、POSIX 0600），接口只返回 `hasKey` 与掩码。
 - 密钥不会出现在任何接口响应、日志或前端代码里。
 - `npm run check:secrets` 扫描所有被 git 跟踪的文件，确认 `.env` 中的真实值没有泄露。
 - 对话内容会发送到你配置的模型服务商；记忆与会话只保存在本机 `data/`。
@@ -236,9 +271,10 @@ npm run check:secrets # 提交前密钥扫描
 
 - [x] **阶段一 · 唤醒**：大模型 API、流式输出、长期记忆、内在状态、本地部署
 - [x] **阶段二 · 内核化**：内核与 HTTP/面板解耦，注入式配置，可替换模型客户端与人格
-- [ ] **阶段三 · 嵌入**：接入完整智能体项目，作为其记忆与模型层
-- [ ] **阶段四 · 自省**：独立于对话的思考循环，在无人时整理记忆、形成观点
-- [ ] **阶段五 · 生长**：人格参数随经历缓慢漂移，而不是固定提示词
+- [x] **阶段三 · 多模型**：自定义厂商、模型发现、连接测试、运行时切换
+- [ ] **阶段四 · 嵌入**：接入完整智能体项目，作为其记忆与模型层
+- [ ] **阶段五 · 自省**：独立于对话的思考循环，在无人时整理记忆、形成观点
+- [ ] **阶段六 · 生长**：人格参数随经历缓慢漂移，而不是固定提示词
 
 ## License
 

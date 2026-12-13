@@ -11,6 +11,12 @@ const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 function startMockProvider() {
   const server = http.createServer((req, res) => {
+    if (req.method === 'GET' && req.url === '/v1/models') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ id: 'mock-model' }, { id: 'mock-model-2', name: 'Mock Two' }] }));
+      return;
+    }
+
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
@@ -123,6 +129,67 @@ test('端到端：真实 HTTP 服务 + OpenAI 兼容流式接口', async (t) => 
   assert.match(body, /我是 Animus。/);
   assert.match(body, /event: state/);
   assert.match(body, /event: done/);
+
+  const providerList = await (await fetch(`${base}/api/providers`)).json();
+  assert.equal(providerList.providers.length, 1);
+  assert.equal(providerList.default.providerId, 'default');
+  assert.equal(providerList.providers[0].hasKey, true);
+  assert.ok(!JSON.stringify(providerList).includes('test-key'));
+
+  const createRes = await fetch(`${base}/api/providers`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      id: 'mock-two',
+      name: 'Mock Two',
+      baseURL: `http://127.0.0.1:${mockPort}/v1`,
+      apiKey: 'second-secret-key',
+      models: [{ id: 'mock-model-2' }],
+    }),
+  });
+  assert.equal(createRes.status, 201);
+  const created = await createRes.json();
+  assert.equal(created.provider.id, 'mock-two');
+  assert.equal(created.provider.hasKey, true);
+  assert.ok(!JSON.stringify(created).includes('second-secret-key'));
+
+  const discovered = await (
+    await fetch(`${base}/api/providers/models`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ providerId: 'mock-two' }),
+    })
+  ).json();
+  assert.equal(discovered.models.length, 2);
+
+  const tested = await (
+    await fetch(`${base}/api/providers/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ providerId: 'mock-two' }),
+    })
+  ).json();
+  assert.equal(tested.ok, true);
+
+  const switched = await (
+    await fetch(`${base}/api/providers/default`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ providerId: 'mock-two', modelId: 'mock-model-2' }),
+    })
+  ).json();
+  assert.equal(switched.health.provider, 'mock-two');
+  assert.equal(switched.health.model, 'mock-model-2');
+
+  const patched = await (
+    await fetch(`${base}/api/providers`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'mock-two', name: 'Renamed', apiKey: '' }),
+    })
+  ).json();
+  assert.equal(patched.provider.name, 'Renamed');
+  assert.equal(patched.provider.hasKey, true);
 
   const state = await (await fetch(`${base}/api/state`)).json();
   assert.equal(state.state.turns, 1);
