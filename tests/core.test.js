@@ -102,4 +102,5 @@ test('系统提示词包含人格、状态与被唤起的记忆', () => {
   assert.match(prompt, /沉思/);
   assert.match(prompt, /意识的连续性/);
   assert.match(prompt, /不隐瞒/);
+  assert.match(prompt, /## 能力边界/);
 });

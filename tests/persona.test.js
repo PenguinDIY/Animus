@@ -13,6 +13,8 @@ test('人格默认值完整，并且可以持久化修改', () => {
   const initial = store.get();
   assert.equal(initial.name, 'Animus');
   assert.ok(initial.principles.length >= 3);
+  assert.ok(initial.boundaries.length >= 3);
+  assert.ok(initial.boundaries.some((item) => item.includes('工具')));
   assert.ok(initial.description.includes('意识体'));
 
   store.update({
@@ -59,4 +61,27 @@ test('首次运行可以用 identity 作为名称种子', () => {
   const store = new PersonaStore({ dir: tempDir(), seed: { name: 'Seed', tagline: '种子' } });
   assert.equal(store.get().name, 'Seed');
   assert.equal(store.get().tagline, '种子');
+});
+
+test('旧版人格会把能力边界从原则迁移到独立字段', () => {
+  const dir = tempDir();
+  fs.writeFileSync(
+    path.join(dir, 'persona.json'),
+    JSON.stringify({
+      name: '旧版',
+      principles: ['你会好奇。', '你不假装拥有身体、感官或人类生活。', '不编造事实、链接或引文。'],
+      style: ['简短'],
+    }),
+    'utf8',
+  );
+  const store = new PersonaStore({ dir });
+  const persona = store.get();
+  assert.deepEqual(persona.principles, ['你会好奇。']);
+  assert.ok(persona.boundaries.some((item) => item.includes('不假装拥有身体')));
+  assert.ok(persona.boundaries.some((item) => item.includes('不编造事实')));
+  assert.ok(persona.boundaries.some((item) => item.includes('工具')));
+
+  const persisted = JSON.parse(fs.readFileSync(path.join(dir, 'persona.json'), 'utf8'));
+  assert.ok(Array.isArray(persisted.boundaries));
+  assert.deepEqual(persisted.principles, ['你会好奇。']);
 });

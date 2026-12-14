@@ -1273,6 +1273,23 @@ textarea {
   gap: 8px;
 }
 
+.persona-boundary-block {
+  grid-column: 1 / -1;
+  margin: 2px 0;
+  padding: 13px 14px 12px;
+  border: 1px solid rgba(240, 164, 91, 0.18);
+  border-radius: 11px;
+  background: rgba(240, 164, 91, 0.035);
+}
+
+.persona-boundary-block .field {
+  gap: 7px;
+}
+
+.persona-boundary-block textarea {
+  min-height: 100px;
+}
+
 .danger-mini {
   border-color: rgba(226, 112, 95, 0.28);
   color: #e79a8e;

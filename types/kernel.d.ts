@@ -32,6 +32,7 @@ export interface Persona {
   tagline: string;
   description: string;
   principles: string[];
+  boundaries: string[];
   style: string[];
 }
 

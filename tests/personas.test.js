@@ -37,6 +37,7 @@ test('内置人设库可导入且幂等，不切换当前人格', () => {
   const naitang = new PersonaStore({ dir: kernel.presets.dirFor('naitang') }).get();
   assert.equal(naitang.name, '奶糖');
   assert.ok(naitang.principles.some((item) => item.includes('本喵')));
+  assert.ok(naitang.boundaries.some((item) => item.includes('工具')));
   assert.ok(naitang.style.some((item) => item.includes('喵～')));
 
   const dafeiyu = new PersonaStore({ dir: kernel.presets.dirFor('dafeiyu') }).get();

@@ -177,6 +177,7 @@ export class AnimusKernel {
         tagline: definition.tagline,
         description: definition.description,
         principles: definition.principles,
+        boundaries: definition.boundaries,
         style: definition.style,
       });
       this.presets.updateMeta(definition.id, {

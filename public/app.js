@@ -44,6 +44,7 @@ const els = {
   personaTagline: $('#persona-tagline'),
   personaDescription: $('#persona-description'),
   personaPrinciples: $('#persona-principles'),
+  personaBoundaries: $('#persona-boundaries'),
   personaStyle: $('#persona-style'),
   personaStatus: $('#persona-status'),
   personaSave: $('#persona-save'),
@@ -1014,6 +1015,7 @@ function fillPersona(persona) {
   els.personaTagline.value = persona.tagline || '';
   els.personaDescription.value = persona.description || '';
   els.personaPrinciples.value = (persona.principles || []).join('\n');
+  els.personaBoundaries.value = (persona.boundaries || []).join('\n');
   els.personaStyle.value = (persona.style || []).join('\n');
 }
 
@@ -1108,6 +1110,7 @@ async function createPersona() {
     tagline: els.personaTagline.value.trim(),
     description: els.personaDescription.value.trim(),
     principles: splitLines(els.personaPrinciples.value),
+    boundaries: splitLines(els.personaBoundaries.value),
     style: splitLines(els.personaStyle.value),
     cloneCurrent: true,
   };
@@ -1158,6 +1161,7 @@ async function savePersona(event) {
     tagline: els.personaTagline.value.trim(),
     description: els.personaDescription.value.trim(),
     principles: splitLines(els.personaPrinciples.value),
+    boundaries: splitLines(els.personaBoundaries.value),
     style: splitLines(els.personaStyle.value),
   };
   if (!payload.name) return setPersonaStatus('名称不能为空', 'err');
