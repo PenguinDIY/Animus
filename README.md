@@ -227,6 +227,10 @@ curl -X POST http://127.0.0.1:7788/api/restore \
 
 要求：**Node.js ≥ 20**（零运行时依赖，不需要 `npm install`）。
 
+**Windows 可以直接双击 [`启动 Animus.cmd`](<启动 Animus.cmd>)**：自动查找 Node（包括 DSH 自带的运行时）、检查 `.env`、启动服务并打开 <http://127.0.0.1:7788>；如果服务已经在运行，则只打开页面。首次使用若缺少密钥，会打开 `.env` 让你填写。
+
+命令行方式：
+
 ```bash
 git clone git@github.com:PenguinDIY/Animus.git
 cd Animus
@@ -304,6 +308,7 @@ Animus/
 │  └─ server.js               # 本地启动入口：env → 内核 → API
 ├─ public/                    # 面板（纯 API 客户端，无内核代码）
 ├─ examples/embed.mjs         # 无 HTTP 的内核嵌入示例
+├─ 启动 Animus.cmd            # Windows 双击启动
 ├─ scripts/                   # cli / verify / check-secrets
 ├─ types/                     # 公共 TypeScript 声明
 ├─ tests/                     # node:test
