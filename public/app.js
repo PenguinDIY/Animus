@@ -37,6 +37,7 @@ const els = {
   settingsTabs: document.querySelectorAll('.settings-tab'),
   personaForm: $('#persona-form'),
   personaSelect: $('#persona-select'),
+  personaImport: $('#persona-import'),
   personaNew: $('#persona-new'),
   personaDelete: $('#persona-delete'),
   personaName: $('#persona-name'),
@@ -1076,6 +1077,29 @@ async function switchPersona(id) {
   }
 }
 
+async function importBuiltinPersonas() {
+  els.personaImport.disabled = true;
+  setPersonaStatus('正在导入内置人设…', 'busy');
+  try {
+    const res = await fetch('/api/personas/import', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '导入失败');
+    await loadPersonas();
+    if (!data.installed.length) {
+      setPersonaStatus('内置人设已经全部存在。', 'ok');
+    } else {
+      const names = data.installed
+        .map((id) => settings.personas.find((preset) => preset.id === id)?.name || id)
+        .join('、');
+      setPersonaStatus(`已导入：${names}。可在上方下拉切换。`, 'ok');
+    }
+  } catch (err) {
+    setPersonaStatus(err.message, 'err');
+  } finally {
+    els.personaImport.disabled = false;
+  }
+}
+
 async function createPersona() {
   const name = prompt('新人格的名称', '新人格');
   if (!name || !name.trim()) return;
@@ -1419,6 +1443,7 @@ for (const tab of els.settingsTabs) {
 els.personaForm.addEventListener('submit', savePersona);
 els.personaReset.addEventListener('click', resetPersona);
 els.personaSelect.addEventListener('change', () => switchPersona(els.personaSelect.value));
+els.personaImport.addEventListener('click', importBuiltinPersonas);
 els.personaNew.addEventListener('click', createPersona);
 els.personaDelete.addEventListener('click', deletePersona);
 

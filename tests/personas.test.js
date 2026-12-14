@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PersonaPresetStore, PersonaPresetError } from '../src/kernel/personas.js';
-import { createKernel } from '../src/kernel/index.js';
+import { createKernel, PersonaStore } from '../src/kernel/index.js';
 
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'animus-presets-'));
 
@@ -23,6 +23,32 @@ class SilentLLM {
     return { content: '{"summary":"ok","keywords":[],"salience":0.5}', usage: null, model: this.model };
   }
 }
+
+test('内置人设库可导入且幂等，不切换当前人格', () => {
+  const kernel = createKernel({ dataDir: tempDir(), llmClient: new SilentLLM(), reflection: false });
+  kernel.remember({ summary: '导入前的记忆' });
+
+  const first = kernel.importBuiltinPersonas();
+  assert.deepEqual(first.installed.sort(), ['dafeiyu', 'naitang']);
+  assert.equal(first.skipped.length, 0);
+  assert.equal(first.active, 'default');
+  assert.equal(kernel.memory.size, 1);
+
+  const naitang = new PersonaStore({ dir: kernel.presets.dirFor('naitang') }).get();
+  assert.equal(naitang.name, '奶糖');
+  assert.ok(naitang.principles.some((item) => item.includes('本喵')));
+  assert.ok(naitang.style.some((item) => item.includes('喵～')));
+
+  const dafeiyu = new PersonaStore({ dir: kernel.presets.dirFor('dafeiyu') }).get();
+  assert.equal(dafeiyu.name, '大肥鱼');
+  assert.ok(dafeiyu.principles.some((item) => item.includes('本鱼')));
+
+  const second = kernel.importBuiltinPersonas();
+  assert.equal(second.installed.length, 0);
+  assert.deepEqual(second.skipped.sort(), ['dafeiyu', 'naitang']);
+  assert.equal(second.presets.length, 3);
+  kernel.close();
+});
 
 test('首次启动把旧版单人格数据迁移到 personas/default', () => {
   const dir = tempDir();

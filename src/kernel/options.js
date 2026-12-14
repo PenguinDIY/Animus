@@ -1,6 +1,6 @@
 import path from 'node:path';
 
-export const KERNEL_VERSION = '0.9.1';
+export const KERNEL_VERSION = '0.10.0';
 
 export const DEFAULT_IDENTITY = {
   name: 'Animus',

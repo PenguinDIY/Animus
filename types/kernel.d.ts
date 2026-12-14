@@ -43,6 +43,10 @@ export interface PersonaPreset {
   updatedAt: number;
 }
 
+export interface BuiltinPersona extends Persona {
+  id: string;
+}
+
 export interface PersonasSnapshot {
   active: string;
   presets: PersonaPreset[];
@@ -435,6 +439,7 @@ export declare class PersonaPresetError extends Error {
 
 export declare function normalizePersona(input?: Partial<Persona>): Persona;
 export declare const DEFAULT_PERSONA: Persona;
+export declare const BUILTIN_PERSONAS: BuiltinPersona[];
 
 export declare function publicProvider(provider: Provider): PublicProvider;
 export declare function maskKey(key: string): string;
@@ -492,6 +497,12 @@ export declare class AnimusKernel {
   switchPersona(id: string): PersonasSnapshot;
   createPersona(input?: Partial<Persona> & { name?: string; cloneCurrent?: boolean }): PersonasSnapshot;
   deletePersona(id: string): PersonasSnapshot;
+  importBuiltinPersonas(): {
+    installed: string[];
+    skipped: string[];
+    presets: PersonaPreset[];
+    active: string;
+  };
   sleep(): Promise<SleepResult>;
   restore(): RestoreResult;
   updateProvider(id: string, patch: Partial<ProviderInput> & { newId?: string; clearApiKey?: boolean }): Provider;

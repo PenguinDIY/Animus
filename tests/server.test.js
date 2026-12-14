@@ -249,6 +249,15 @@ test('端到端：真实 HTTP 服务 + OpenAI 兼容流式接口', async (t) => 
   ).json();
   assert.equal(personaDeleted.presets.length, 1);
 
+  const importedPersonas = await (
+    await fetch(`${base}/api/personas/import`, { method: 'POST' })
+  ).json();
+  assert.deepEqual(importedPersonas.installed.sort(), ['dafeiyu', 'naitang']);
+  assert.equal(importedPersonas.active, 'default');
+
+  const presetsAfterImport = await (await fetch(`${base}/api/personas`)).json();
+  assert.equal(presetsAfterImport.presets.length, 3);
+
   const sleepResult = await (await fetch(`${base}/api/sleep`, { method: 'POST' })).json();
   assert.equal(sleepResult.ok, true);
   assert.equal(sleepResult.retained, 0);

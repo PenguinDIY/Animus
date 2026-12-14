@@ -212,6 +212,12 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
         return;
       }
 
+      if (req.method === 'POST' && pathname === '/api/personas/import') {
+        const result = kernel.importBuiltinPersonas();
+        json(res, 200, result);
+        return;
+      }
+
       if (req.method === 'POST' && pathname === '/api/personas/switch') {
         const body = await readJson(req);
         const snapshot = kernel.switchPersona(String(body.id || ''));

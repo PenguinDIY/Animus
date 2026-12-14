@@ -5,6 +5,7 @@ import { SessionStore } from './session.js';
 import { ProviderStore } from './providers.js';
 import { PersonaStore } from './persona-store.js';
 import { PersonaPresetStore } from './personas.js';
+import { BUILTIN_PERSONAS } from './preset-library.js';
 import { buildSystemPrompt, DEFAULT_PERSONA } from './persona.js';
 import { summarizeExchange } from './reflection.js';
 import { summarizeMemoriesForArchive, fallbackArchiveBody } from './sleep.js';
@@ -149,6 +150,47 @@ export class AnimusKernel {
     this.presets.remove(id);
     if (wasActive) this._openPersonaStores();
     return this._personaSnapshot();
+  }
+
+  /**
+   * 导入内置人设库（猫娘「奶糖」、大肥鱼女仆）。已存在的同 ID 预设会跳过。
+   * 不会切换当前人格。
+   */
+  importBuiltinPersonas() {
+    this._assertOpen();
+    if (this._sleeping) throw new KernelError('正在睡觉，无法导入人格', 409);
+    const installed = [];
+    const skipped = [];
+    for (const definition of BUILTIN_PERSONAS) {
+      if (this.presets.get(definition.id)) {
+        skipped.push(definition.id);
+        continue;
+      }
+      this.presets.create({
+        id: definition.id,
+        name: definition.name,
+        tagline: definition.tagline,
+      });
+      const persona = new PersonaStore({ dir: this.presets.dirFor(definition.id) });
+      persona.update({
+        name: definition.name,
+        tagline: definition.tagline,
+        description: definition.description,
+        principles: definition.principles,
+        style: definition.style,
+      });
+      this.presets.updateMeta(definition.id, {
+        name: definition.name,
+        tagline: definition.tagline,
+      });
+      installed.push(definition.id);
+    }
+    return {
+      installed,
+      skipped,
+      presets: this.presets.list(),
+      active: this.presets.activeId(),
+    };
   }
 
   /** 当前人格的身份摘要；名称与标语随人格设置实时变化。 */

@@ -161,6 +161,7 @@ const kernel = createKernel({
 
 - **新建人格**：以当前表单内容为模板，创建后立即切换；不会复制旧人格的记忆。
 - **删除人格**：删除该人格的全部记忆、会话与记忆文件，至少保留一个。
+- **导入内置人设**：一键安装「奶糖」（猫娘）与「大肥鱼」（鲸鱼女仆），改编自 [PenguinUseAgent/dsh-chat-presets](https://github.com/PenguinUseAgent/dsh-chat-presets) 的 `presets.yml`。导入不会切换当前人格，之后可在下拉里选择。
 - 旧版单人格数据会在首次启动时自动迁移到 `personas/default/`。
 
 存储布局：
@@ -325,6 +326,7 @@ Animus/
 │  │  ├─ protocols.js         # OpenAI Completions / Responses、Anthropic、Gemini 适配器
 │  │  ├─ persona-store.js     # 人格档案持久化
 │  │  ├─ personas.js          # 多人格预设、切换与迁移
+│  │  ├─ preset-library.js    # 内置人设库（猫娘 / 大肥鱼）
 │  │  ├─ persona.js           # 默认人格与系统提示词构建
 │  │  ├─ sleep.js             # 睡眠记忆文档整理
 │  │  ├─ archive.js           # 记忆文件读写
@@ -361,6 +363,7 @@ Animus/
 | `POST` | `/api/persona/reset` | 恢复默认人格 |
 | `GET` | `/api/personas` | 人格预设列表与当前 ID |
 | `POST` | `/api/personas` | 新建人格预设（默认以当前人格为模板） |
+| `POST` | `/api/personas/import` | 导入内置人设（幂等，不切换当前人格） |
 | `POST` | `/api/personas/switch` | 切换人格（记忆/状态/会话一起切换） |
 | `DELETE` | `/api/personas?id=` | 删除人格预设 |
 | `POST` | `/api/sleep` | 保留最近 10 条记忆，早期记忆写入记忆文件并恢复能量 |
@@ -385,7 +388,7 @@ curl -N -X POST http://127.0.0.1:7788/api/chat \
 ## 开发与测试
 
 ```bash
-npm test              # 43 项：内核、人格预设、睡眠与遗忘曲线、还原、厂商、协议、端到端 SSE
+npm test              # 44 项：内核、人格预设与内置人设、睡眠、还原、厂商、协议、端到端 SSE
 npm run dev           # 修改后自动重启
 npm run chat          # 终端对话
 npm run example       # 直接用内核，不经 HTTP
