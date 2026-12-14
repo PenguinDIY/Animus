@@ -278,9 +278,42 @@ export class AnimusKernel {
     return target;
   }
 
+  /**
+   * 读取历史消息时使用的上下文窗口。
+   * 旧消息可能记录了旧的 fallback 窗口，这里统一按当前配置重新计算。
+   */
+  contextInfo(message = {}) {
+    const configured = Number(message.contextWindow);
+    let source = message.contextWindowSource;
+    let window = configured || null;
+
+    if (source === 'model') {
+      window = configured || null;
+    } else if (configured || source === 'fallback') {
+      window = Number(this.options.llm.contextWindowFallback) || configured || null;
+      source = 'fallback';
+    } else {
+      window = Number(this.options.llm.contextWindowFallback) || null;
+      source = window ? 'fallback' : null;
+    }
+
+    const promptTokens = Number(message.promptTokens);
+    const ratio =
+      window && promptTokens > 0
+        ? Math.min(1, promptTokens / window)
+        : Number.isFinite(Number(message.contextRatio))
+          ? Number(message.contextRatio)
+          : null;
+
+    return {
+      contextWindow: window,
+      contextWindowSource: source,
+      contextRatio: ratio,
+    };
+  }
+
   /** 不包含密钥的运行摘要，可直接暴露给健康检查。 */
-  health() {
-    const client = this._injectedClient;
+  health() {    const client = this._injectedClient;
     let target = null;
     if (!client) {
       try {
@@ -589,6 +622,7 @@ export class AnimusKernel {
           sessionTokens += tokens;
         }
         last = message;
+        const info = this.contextInfo(message);
         recent.push({
           sessionId: session.id,
           title: session.title,
@@ -597,10 +631,10 @@ export class AnimusKernel {
           latencyMs: Number.isFinite(message.latencyMs) ? message.latencyMs : null,
           tokens: Number.isFinite(tokens) ? tokens : null,
           promptTokens: Number.isFinite(Number(message.promptTokens)) ? Number(message.promptTokens) : null,
-          contextWindow: Number.isFinite(Number(message.contextWindow)) ? Number(message.contextWindow) : null,
-          contextWindowSource: message.contextWindowSource || null,
+          contextWindow: info.contextWindow,
+          contextWindowSource: info.contextWindowSource,
           contextEstimated: Boolean(message.contextEstimated),
-          contextRatio: Number.isFinite(Number(message.contextRatio)) ? Number(message.contextRatio) : null,
+          contextRatio: info.contextRatio,
           cachedTokens: Number.isFinite(Number(message.cachedTokens)) ? Number(message.cachedTokens) : null,
           cacheHitRate: Number.isFinite(Number(message.cacheHitRate)) ? Number(message.cacheHitRate) : null,
           completionTokens: Number.isFinite(Number(message.completionTokens))
@@ -621,10 +655,10 @@ export class AnimusKernel {
         avgLatencyMs: sessionLatencyCount ? Math.round(sessionLatencySum / sessionLatencyCount) : null,
         lastLatencyMs: last && Number.isFinite(last.latencyMs) ? last.latencyMs : null,
         lastPromptTokens: last && Number.isFinite(Number(last.promptTokens)) ? Number(last.promptTokens) : null,
-        contextWindow: last && Number.isFinite(Number(last.contextWindow)) ? Number(last.contextWindow) : null,
-        contextWindowSource: last?.contextWindowSource || null,
+        contextWindow: last ? this.contextInfo(last).contextWindow : null,
+        contextWindowSource: last ? this.contextInfo(last).contextWindowSource : null,
         contextEstimated: Boolean(last?.contextEstimated),
-        contextRatio: last && Number.isFinite(Number(last.contextRatio)) ? Number(last.contextRatio) : null,
+        contextRatio: last ? this.contextInfo(last).contextRatio : null,
         lastCacheHitRate: last && Number.isFinite(Number(last.cacheHitRate)) ? Number(last.cacheHitRate) : null,
         lastTps: last && Number.isFinite(Number(last.tps)) ? Number(last.tps) : null,
         lastAt: last?.ts || null,

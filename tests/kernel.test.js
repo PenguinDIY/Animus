@@ -296,6 +296,22 @@ test('chat 记录回复耗时与上下文使用比例，stats 可聚合', async 
   assert.equal(stats.context.ratio, 0.01);
   assert.equal(stats.recent.length, 1);
   assert.equal(stats.perSession[0].avgLatencyMs, result.latencyMs);
+
+  const legacy = kernel.contextInfo({
+    contextWindow: 128_000,
+    contextWindowSource: 'fallback',
+    promptTokens: 1000,
+  });
+  assert.equal(legacy.contextWindow, 1_000_000);
+  assert.equal(legacy.contextRatio, 0.001);
+
+  const configured = kernel.contextInfo({
+    contextWindow: 32_000,
+    contextWindowSource: 'model',
+    promptTokens: 1000,
+  });
+  assert.equal(configured.contextWindow, 32_000);
+  assert.equal(configured.contextRatio, 1000 / 32_000);
   kernel.close();
 });
 

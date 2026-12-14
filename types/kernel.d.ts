@@ -597,6 +597,11 @@ export declare class AnimusKernel {
   readonly providers: ProviderStore;
   readonly dataDir: string;
   health(): KernelHealth;
+  contextInfo(message?: Partial<SessionMessage>): {
+    contextWindow: number | null;
+    contextWindowSource: 'model' | 'fallback' | null;
+    contextRatio: number | null;
+  };
   chat(params: ChatParams): Promise<ChatResult>;
   remember(episode?: Partial<MemoryEpisode> & { summary: string }): MemoryEpisode;
   recall(query: string, limit?: number): MemoryEpisode[];
