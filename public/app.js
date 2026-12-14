@@ -1061,11 +1061,6 @@ function reloadApp() {
 
 async function switchPersona(id) {
   if (!id || id === settings.activePersona) return;
-  const target = settings.personas.find((preset) => preset.id === id);
-  if (!confirm(`切换到「${target?.name || id}」？记忆、状态和会话会一起切换。`)) {
-    renderPersonaPresets();
-    return;
-  }
   try {
     const res = await fetch('/api/personas/switch', {
       method: 'POST',
