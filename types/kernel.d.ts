@@ -97,6 +97,14 @@ export interface StateSnapshot {
   updatedAt: number;
 }
 
+export interface ContextBreakdown {
+  system: number;
+  memory: number;
+  tools: number;
+  conversation: number;
+  other: number;
+}
+
 export interface SessionMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
@@ -114,6 +122,11 @@ export interface SessionMessage {
   contextWindowSource?: 'model' | 'fallback' | null;
   contextEstimated?: boolean;
   contextRatio?: number | null;
+  cachedTokens?: number | null;
+  cacheHitRate?: number | null;
+  completionTokens?: number | null;
+  tps?: number | null;
+  contextBreakdown?: ContextBreakdown | null;
 }
 
 export interface Session {
@@ -239,6 +252,11 @@ export type KernelEvent =
       contextWindowSource: 'model' | 'fallback' | null;
       contextEstimated: boolean;
       contextRatio: number | null;
+      cachedTokens: number | null;
+      cacheHitRate: number | null;
+      completionTokens: number;
+      tps: number | null;
+      contextBreakdown: ContextBreakdown;
     }
   | { type: 'memory'; memory: MemoryEpisode; memoryCount: number };
 
@@ -272,6 +290,11 @@ export interface ChatResult {
   contextWindowSource: 'model' | 'fallback' | null;
   contextEstimated: boolean;
   contextRatio: number | null;
+  cachedTokens: number | null;
+  cacheHitRate: number | null;
+  completionTokens: number | null;
+  tps: number | null;
+  contextBreakdown: ContextBreakdown | null;
   state: StateSnapshot;
   memory: MemoryEpisode | null;
   recalled: MemoryEpisode[];
@@ -341,6 +364,11 @@ export interface TurnStat {
   contextWindowSource: 'model' | 'fallback' | null;
   contextEstimated: boolean;
   contextRatio: number | null;
+  cachedTokens: number | null;
+  cacheHitRate: number | null;
+  completionTokens: number | null;
+  tps: number | null;
+  contextBreakdown: ContextBreakdown | null;
 }
 
 export interface SessionStat {
@@ -357,6 +385,8 @@ export interface SessionStat {
   contextWindowSource: 'model' | 'fallback' | null;
   contextEstimated: boolean;
   contextRatio: number | null;
+  lastCacheHitRate: number | null;
+  lastTps: number | null;
   lastAt: number | null;
 }
 

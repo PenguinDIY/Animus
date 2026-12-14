@@ -54,7 +54,7 @@ export function configFromEnv(env = process.env) {
         temperature: num(env.LLM_TEMPERATURE, 0.85),
         maxTokens: num(env.LLM_MAX_TOKENS, 1600),
         timeoutMs: num(env.LLM_TIMEOUT_MS, 120_000),
-        contextWindowFallback: num(env.ANIMUS_CONTEXT_WINDOW_FALLBACK, 128_000),
+        contextWindowFallback: num(env.ANIMUS_CONTEXT_WINDOW_FALLBACK, 1_000_000),
       },
       memory: {
         maxEpisodes: num(env.ANIMUS_MAX_EPISODES, 500),

@@ -38,6 +38,24 @@ export function estimateMessagesTokens(messages = []) {
   return Math.max(1, total);
 }
 
+/** 从不同协议的 usage 结构里提取缓存命中 token 数。 */
+export function extractCachedTokens(usage) {
+  if (!usage || typeof usage !== 'object') return null;
+  const candidates = [
+    usage.prompt_tokens_details?.cached_tokens,
+    usage.cached_tokens,
+    usage.prompt_cache_hit_tokens,
+    usage.raw?.prompt_tokens_details?.cached_tokens,
+    usage.raw?.prompt_cache_hit_tokens,
+    usage.raw?.cache_read_input_tokens,
+    usage.raw?.cached_tokens,
+  ];
+  for (const value of candidates) {
+    if (Number.isFinite(Number(value))) return Number(value);
+  }
+  return null;
+}
+
 /**
  * Animus 内核。
  *
@@ -345,6 +363,11 @@ export class AnimusKernel {
     // 被回忆的记忆得到强化，留存曲线变平（间隔重复）
     this.memory.rehearse(recalled.map((memory) => memory.id));
     const messages = this._buildMessages({ session, userText, recalled });
+    const systemText = messages[0]?.content || '';
+    const conversationText = messages.slice(1);
+    const systemTokens = estimateTokens(systemText);
+    const memoryTokens = recalled.reduce((sum, memory) => sum + estimateTokens(memory.summary), 0);
+    const conversationTokens = estimateMessagesTokens(conversationText);
     this.sessions.append(session, 'user', userText);
 
     const emit = (event) => {
@@ -389,6 +412,36 @@ export class AnimusKernel {
     const contextEstimated = !(usagePromptTokens > 0);
     const contextRatio = contextWindow ? Math.min(1, promptTokens / contextWindow) : null;
 
+    const cachedTokens = extractCachedTokens(usage);
+    const cacheHitRate =
+      cachedTokens === null || !(promptTokens > 0) ? null : Math.min(1, cachedTokens / promptTokens);
+    const completionTokens =
+      Number(usage?.completion_tokens) > 0
+        ? Number(usage.completion_tokens)
+        : estimateTokens(result.content || result.reasoning);
+    const tps = latencyMs > 0 ? Number(((completionTokens / latencyMs) * 1000).toFixed(1)) : null;
+
+    let systemBase = Math.max(0, systemTokens - memoryTokens);
+    let memoryPart = memoryTokens;
+    let conversationPart = conversationTokens;
+    let toolsPart = 0;
+    let estimatedSum = systemBase + memoryPart + conversationPart + toolsPart;
+    if (estimatedSum > promptTokens && estimatedSum > 0) {
+      const scale = promptTokens / estimatedSum;
+      systemBase *= scale;
+      memoryPart *= scale;
+      conversationPart *= scale;
+      toolsPart *= scale;
+      estimatedSum = promptTokens;
+    }
+    const contextBreakdown = {
+      system: Math.round(systemBase),
+      memory: Math.round(memoryPart),
+      tools: Math.round(toolsPart),
+      conversation: Math.round(conversationPart),
+      other: Math.max(0, Math.round(promptTokens - estimatedSum)),
+    };
+
     this.sessions.append(session, 'assistant', result.content, {
       reasoning: result.reasoning ? result.reasoning.slice(0, 8000) : undefined,
       providerId: target.provider.id,
@@ -404,6 +457,11 @@ export class AnimusKernel {
       contextWindowSource,
       contextEstimated,
       contextRatio,
+      cachedTokens,
+      cacheHitRate,
+      completionTokens,
+      tps,
+      contextBreakdown,
     });
     const nextState = this.state.observe(userText, result.content);
     emit({ type: 'state', state: nextState });
@@ -421,6 +479,11 @@ export class AnimusKernel {
       contextWindowSource,
       contextEstimated,
       contextRatio,
+      cachedTokens,
+      cacheHitRate,
+      completionTokens,
+      tps,
+      contextBreakdown,
     });
 
     let memory = null;
@@ -463,6 +526,11 @@ export class AnimusKernel {
       contextWindowSource,
       contextEstimated,
       contextRatio,
+      cachedTokens,
+      cacheHitRate,
+      completionTokens,
+      tps,
+      contextBreakdown,
       state: nextState,
       memory,
       recalled,
@@ -533,6 +601,13 @@ export class AnimusKernel {
           contextWindowSource: message.contextWindowSource || null,
           contextEstimated: Boolean(message.contextEstimated),
           contextRatio: Number.isFinite(Number(message.contextRatio)) ? Number(message.contextRatio) : null,
+          cachedTokens: Number.isFinite(Number(message.cachedTokens)) ? Number(message.cachedTokens) : null,
+          cacheHitRate: Number.isFinite(Number(message.cacheHitRate)) ? Number(message.cacheHitRate) : null,
+          completionTokens: Number.isFinite(Number(message.completionTokens))
+            ? Number(message.completionTokens)
+            : null,
+          tps: Number.isFinite(Number(message.tps)) ? Number(message.tps) : null,
+          contextBreakdown: message.contextBreakdown || null,
         });
       }
 
@@ -550,6 +625,8 @@ export class AnimusKernel {
         contextWindowSource: last?.contextWindowSource || null,
         contextEstimated: Boolean(last?.contextEstimated),
         contextRatio: last && Number.isFinite(Number(last.contextRatio)) ? Number(last.contextRatio) : null,
+        lastCacheHitRate: last && Number.isFinite(Number(last.cacheHitRate)) ? Number(last.cacheHitRate) : null,
+        lastTps: last && Number.isFinite(Number(last.tps)) ? Number(last.tps) : null,
         lastAt: last?.ts || null,
       });
     }

@@ -134,7 +134,7 @@ test('端到端：真实 HTTP 服务 + OpenAI 兼容流式接口', async (t) => 
   assert.equal(stats.totals.turns, 1);
   assert.equal(stats.sessions, 1);
   assert.ok(stats.context.ratio > 0);
-  assert.equal(stats.context.window, 128_000);
+  assert.equal(stats.context.window, 1_000_000);
   assert.equal(stats.context.source, 'fallback');
   assert.equal(stats.recent.length, 1);
   assert.ok(stats.recent[0].latencyMs >= 0);

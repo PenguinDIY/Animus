@@ -324,6 +324,11 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
               contextWindowSource: message.contextWindowSource || null,
               contextEstimated: Boolean(message.contextEstimated),
               contextRatio: message.contextRatio ?? null,
+              cachedTokens: message.cachedTokens ?? null,
+              cacheHitRate: message.cacheHitRate ?? null,
+              completionTokens: message.completionTokens ?? null,
+              tps: message.tps ?? null,
+              contextBreakdown: message.contextBreakdown || null,
             })),
           },
         });
@@ -400,6 +405,11 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
                     contextWindowSource: event.contextWindowSource,
                     contextEstimated: event.contextEstimated,
                     contextRatio: event.contextRatio,
+                    cachedTokens: event.cachedTokens,
+                    cacheHitRate: event.cacheHitRate,
+                    completionTokens: event.completionTokens,
+                    tps: event.tps,
+                    contextBreakdown: event.contextBreakdown,
                   });
                   break;
                 case 'memory':

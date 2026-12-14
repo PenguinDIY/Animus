@@ -17,13 +17,19 @@ class FakeLLM {
 
   async stream(messages, options = {}) {
     this.seenMessages.push(messages);
+    await new Promise((resolve) => setTimeout(resolve, 25));
     options.onReasoning?.('先想一下。');
     options.onContent?.('你好，');
     options.onContent?.('我是内核。');
     return {
       content: '你好，我是内核。',
       reasoning: '先想一下。',
-      usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
+      usage: {
+        prompt_tokens: 100,
+        completion_tokens: 20,
+        total_tokens: 120,
+        prompt_tokens_details: { cached_tokens: 40 },
+      },
       finishReason: 'stop',
       model: this.model,
     };
@@ -264,6 +270,18 @@ test('chat 记录回复耗时与上下文使用比例，stats 可聚合', async 
   assert.equal(result.contextWindowSource, 'model');
   assert.equal(result.contextEstimated, false);
   assert.equal(result.contextRatio, 0.01);
+  assert.equal(result.cachedTokens, 40);
+  assert.equal(result.cacheHitRate, 0.4);
+  assert.equal(result.completionTokens, 20);
+  assert.ok(result.tps > 0);
+  assert.equal(
+    result.contextBreakdown.system +
+      result.contextBreakdown.memory +
+      result.contextBreakdown.tools +
+      result.contextBreakdown.conversation +
+      result.contextBreakdown.other,
+    result.promptTokens,
+  );
 
   const session = kernel.sessions.get(result.sessionId);
   const last = session.messages.at(-1);

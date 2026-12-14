@@ -9,6 +9,10 @@ const els = {
   composer: $('#composer'),
   send: $('#send'),
   status: $('#status'),
+  statusTps: $('#status-tps'),
+  statusCache: $('#status-cache'),
+  statusContext: $('#status-context'),
+  contextPopover: $('#context-popover'),
   modelSwitch: $('#model-switch'),
   activeModel: $('#active-model'),
   activeProvider: $('#active-provider'),
@@ -106,6 +110,7 @@ let sleeping = false;
 let toastTimer = null;
 let lastHealth = null;
 let personaLoaded = false;
+let lastContextMetrics = null;
 
 const settings = {
   providers: [],
@@ -194,7 +199,106 @@ function formatNumber(value) {
 function formatRatio(ratio, estimated, source) {
   if (!Number.isFinite(ratio)) return '—';
   const prefix = estimated || source === 'fallback' ? '≈' : '';
-  return `${prefix}${(ratio * 100).toFixed(1)}%`;
+  return `${prefix}${formatContextPercent(ratio)}`;
+}
+
+function formatContextPercent(ratio) {
+  if (!Number.isFinite(ratio)) return '—';
+  const percent = ratio * 100;
+  if (percent >= 10) return `${percent.toFixed(0)}%`;
+  if (percent >= 1) return `${percent.toFixed(1)}%`;
+  return `${percent.toFixed(2)}%`;
+}
+
+function formatCompactTokens(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) return '0';
+  if (number >= 1_000_000) return `${(number / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (number >= 1000) return `${(number / 1000).toFixed(1).replace(/\.0$/, '')}K`;
+  return String(Math.round(number));
+}
+
+function applyStatusMetrics(data) {
+  lastContextMetrics = data || null;
+  const tps = Number(data?.tps);
+  els.statusTps.querySelector('b').textContent = Number.isFinite(tps)
+    ? tps >= 10
+      ? String(Math.round(tps))
+      : tps.toFixed(1)
+    : '—';
+
+  const cacheRate = Number(data?.cacheHitRate);
+  els.statusCache.querySelector('b').textContent = Number.isFinite(cacheRate)
+    ? `${Math.round(cacheRate * 100)}%`
+    : '—';
+  els.statusCache.title =
+    Number.isFinite(Number(data?.cachedTokens)) && Number.isFinite(Number(data?.promptTokens))
+      ? `缓存命中 ${formatNumber(data.cachedTokens)} / ${formatNumber(data.promptTokens)} tokens`
+      : '缓存命中率（模型未返回时显示 —）';
+
+  els.statusContext.querySelector('b').textContent = formatContextPercent(data?.contextRatio);
+  closeContextPopover();
+}
+
+function closeContextPopover() {
+  els.contextPopover.hidden = true;
+  els.statusContext.setAttribute('aria-expanded', 'false');
+}
+
+function renderContextPopover() {
+  const data = lastContextMetrics;
+  const ratio = Number(data?.contextRatio);
+  const breakdown = data?.contextBreakdown;
+  if (!data || !Number.isFinite(ratio)) {
+    els.contextPopover.innerHTML = '<div class="context-empty">这一轮还没有上下文数据。</div>';
+    return;
+  }
+
+  const promptTokens = Number(data.promptTokens);
+  const windowSize = Number(data.contextWindow);
+  const approximate = data.contextEstimated || data.contextWindowSource === 'fallback';
+  const totalLabel = `${approximate ? '~' : ''}${formatCompactTokens(promptTokens)} / ${formatCompactTokens(windowSize)}`;
+
+  const rows = breakdown
+    ? [
+        ['system', '系统提示词', formatCompactTokens(breakdown.system)],
+        ['memory', '长期记忆', formatCompactTokens(breakdown.memory)],
+        ['tools', '工具定义', breakdown.tools > 0 ? formatCompactTokens(breakdown.tools) : '未启用'],
+        ['conversation', '对话消息', formatCompactTokens(breakdown.conversation)],
+        ['other', '其它开销', formatCompactTokens(breakdown.other)],
+      ]
+    : [['conversation', '对话消息', formatCompactTokens(promptTokens)]];
+
+  els.contextPopover.innerHTML = `
+    <div class="context-popover-head">
+      <span>上下文已用</span>
+      <b>${formatContextPercent(ratio)}</b>
+      <span class="context-total">${totalLabel}</span>
+    </div>
+    <div class="context-bar"><i style="width:${Math.min(100, ratio * 100).toFixed(1)}%"></i></div>
+    <ul class="context-legend">
+      ${rows
+        .map(
+          ([key, label, value]) =>
+            `<li><i class="dot ${key}"></i>${label}<span>${value}</span></li>`,
+        )
+        .join('')}
+    </ul>`;
+}
+
+function applyStatusFromMessage(message) {
+  if (!message) return;
+  applyStatusMetrics({
+    tps: message.tps,
+    cacheHitRate: message.cacheHitRate,
+    cachedTokens: message.cachedTokens,
+    promptTokens: message.promptTokens,
+    contextWindow: message.contextWindow,
+    contextWindowSource: message.contextWindowSource,
+    contextEstimated: message.contextEstimated,
+    contextRatio: message.contextRatio,
+    contextBreakdown: message.contextBreakdown,
+  });
 }
 
 function showToast(message) {
@@ -380,10 +484,12 @@ async function restoreSession() {
     const messages = session?.messages || [];
     if (!messages.length) return false;
 
+    let lastAssistantMessage = null;
     for (const message of messages) {
       if (message.role === 'user') {
         addUserMessage(message.content, message.ts);
       } else if (message.role === 'assistant' && message.content) {
+        lastAssistantMessage = message;
         const view = addAssistantMessage();
         view.el.classList.remove('pending');
         view.bubble.innerHTML = renderMarkdown(message.content);
@@ -395,6 +501,7 @@ async function restoreSession() {
         }
       }
     }
+    applyStatusFromMessage(lastAssistantMessage);
     scrollToBottom(true);
     return true;
   } catch {
@@ -481,6 +588,7 @@ async function handleStream(response, view) {
       case 'done': {
         if (payload.data?.content) content = payload.data.content;
         renderAssistantMeta(view.meta, payload.data || {});
+        applyStatusMetrics(payload.data || {});
         break;
       }
       case 'error': {
@@ -1501,6 +1609,27 @@ els.scrollBottom.addEventListener('click', () => scrollToBottom(true));
 els.messages.addEventListener('scroll', updateScrollControls, { passive: true });
 window.addEventListener('resize', updateScrollControls);
 
+els.statusContext.addEventListener('click', (event) => {
+  event.stopPropagation();
+  if (els.contextPopover.hidden) {
+    renderContextPopover();
+    els.contextPopover.hidden = false;
+    els.statusContext.setAttribute('aria-expanded', 'true');
+  } else {
+    closeContextPopover();
+  }
+});
+
+document.addEventListener('click', (event) => {
+  if (!els.contextPopover.hidden && !els.contextPopover.contains(event.target)) {
+    closeContextPopover();
+  }
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !els.contextPopover.hidden) closeContextPopover();
+});
+
 document.addEventListener('keydown', (event) => {
   if (!els.settingsModal.hidden || !els.restoreModal.hidden) return;
   if (event.target instanceof Element && event.target.closest('input, textarea, select')) return;
@@ -1734,7 +1863,15 @@ async function boot() {
     setStatus('error', '服务未连接');
   }
   await loadProviders();
-  await restoreSession();
+  const restored = await restoreSession();
+  if (!restored) {
+    try {
+      const stats = await (await fetch('/api/stats')).json();
+      if (stats.recent?.[0]) applyStatusMetrics(stats.recent[0]);
+    } catch {
+      /* ignore */
+    }
+  }
   await loadArchiveLink();
   updateScrollControls();
   els.input.focus();

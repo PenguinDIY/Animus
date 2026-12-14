@@ -1,6 +1,6 @@
 import path from 'node:path';
 
-export const KERNEL_VERSION = '0.12.0';
+export const KERNEL_VERSION = '0.13.0';
 
 export const DEFAULT_IDENTITY = {
   name: 'Animus',
@@ -17,7 +17,7 @@ export const DEFAULT_OPTIONS = {
     temperature: 0.85,
     maxTokens: 1600,
     timeoutMs: 120_000,
-    contextWindowFallback: 128_000,
+    contextWindowFallback: 1_000_000,
   },
   memory: {
     maxEpisodes: 500,
