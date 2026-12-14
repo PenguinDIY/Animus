@@ -251,6 +251,26 @@ curl -X POST http://127.0.0.1:7788/api/restore \
 
 这是不可撤销操作。返回 `cleared.memories` / `cleared.sessions` / `cleared.archives` 便于确认清除了多少。模块里可直接调用 `kernel.restore()`，终端里用 `/restore confirm`。
 
+## 统计
+
+设置 → **统计** 页展示当前人格的对话数据：
+
+![对话统计](docs/settings-stats.png)
+
+- **每条消息的时间点**：用户消息显示发送时间，Animus 消息显示回复完成时间。
+- **回复耗时**：每轮从请求开始到流结束的毫秒数，消息下方与统计表中都能看到。
+- **token 用量**：优先来自模型返回的 `usage`；缺失时按上下文内容估算。
+- **上下文窗口使用比例**：`prompt_tokens / contextWindow`。窗口优先取模型配置里的「上下文」；未配置时按 `ANIMUS_CONTEXT_WINDOW_FALLBACK`（默认 128k）估算，并在界面上标 `≈`。
+- **聚合**：对话轮数、会话数、平均/最近回复、累计 tokens、每个会话的平均耗时与最近上下文。
+
+旧消息如果没有计时数据，会显示 `—`；从这一版开始的新回复都会记录。
+
+```bash
+curl http://127.0.0.1:7788/api/stats
+```
+
+想要准确的比例，在 **设置 → 模型** 里给对应模型填上真实的上下文窗口即可。
+
 ## 本地快速验证
 
 要求：**Node.js ≥ 20**（零运行时依赖，不需要 `npm install`）。
@@ -374,6 +394,7 @@ Animus/
 | `GET` | `/api/archive?name=` | 读取单个 Markdown 记忆文件 |
 | `POST` | `/api/restore` | 还原：清空记忆、记忆文件、会话与状态（`confirm: "CLEAR"`） |
 | `GET` | `/api/state` | 内在状态 + 最近记忆 |
+| `GET` | `/api/stats` | 当前人格的耗时、token 与上下文统计 |
 | `GET` | `/api/memories?q=&limit=` | 记忆检索 |
 | `GET` | `/api/sessions` | 会话列表 |
 | `GET` | `/api/session?id=` | 单个会话的历史消息 |
@@ -391,7 +412,7 @@ curl -N -X POST http://127.0.0.1:7788/api/chat \
 ## 开发与测试
 
 ```bash
-npm test              # 45 项：内核、人格预设与能力边界、睡眠、还原、厂商、协议、端到端 SSE
+npm test              # 46 项：内核、人格预设与能力边界、睡眠、统计、还原、厂商、协议、端到端 SSE
 npm run dev           # 修改后自动重启
 npm run chat          # 终端对话
 npm run example       # 直接用内核，不经 HTTP

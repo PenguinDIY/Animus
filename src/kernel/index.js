@@ -1,4 +1,4 @@
-export { AnimusKernel, createKernel, KernelError } from './kernel.js';
+export { AnimusKernel, createKernel, KernelError, estimateTokens, estimateMessagesTokens } from './kernel.js';
 export { LLMClient, LLMError } from './llm.js';
 export { MemoryStore, tokenize, overlapScore } from './memory.js';
 export { SelfState, moodFrom, MOODS } from './state.js';

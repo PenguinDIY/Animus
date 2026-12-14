@@ -8,6 +8,8 @@ export interface LLMOptions {
   temperature?: number;
   maxTokens?: number;
   timeoutMs?: number;
+  /** 模型未配置上下文窗口时，用于统计的默认窗口 */
+  contextWindowFallback?: number;
 }
 
 export interface MemoryOptions {
@@ -103,6 +105,15 @@ export interface SessionMessage {
   providerId?: string | null;
   modelId?: string | null;
   reasoningEffort?: string | null;
+  startedAt?: number;
+  finishedAt?: number;
+  latencyMs?: number;
+  usage?: Record<string, unknown> | null;
+  promptTokens?: number;
+  contextWindow?: number | null;
+  contextWindowSource?: 'model' | 'fallback' | null;
+  contextEstimated?: boolean;
+  contextRatio?: number | null;
 }
 
 export interface Session {
@@ -220,6 +231,14 @@ export type KernelEvent =
       finishReason: string | null;
       model: string;
       content: string;
+      startedAt: number;
+      finishedAt: number;
+      latencyMs: number;
+      promptTokens: number;
+      contextWindow: number | null;
+      contextWindowSource: 'model' | 'fallback' | null;
+      contextEstimated: boolean;
+      contextRatio: number | null;
     }
   | { type: 'memory'; memory: MemoryEpisode; memoryCount: number };
 
@@ -245,6 +264,14 @@ export interface ChatResult {
   usage: Record<string, unknown> | null;
   finishReason: string | null;
   model: string;
+  startedAt: number;
+  finishedAt: number;
+  latencyMs: number;
+  promptTokens: number;
+  contextWindow: number | null;
+  contextWindowSource: 'model' | 'fallback' | null;
+  contextEstimated: boolean;
+  contextRatio: number | null;
   state: StateSnapshot;
   memory: MemoryEpisode | null;
   recalled: MemoryEpisode[];
@@ -300,6 +327,58 @@ export interface RestoreResult {
   cleared: { memories: number; sessions: number; archives: number };
   state: StateSnapshot;
   memoryCount: number;
+}
+
+export interface TurnStat {
+  sessionId: string;
+  title: string;
+  ts: number;
+  startedAt: number | null;
+  latencyMs: number | null;
+  tokens: number | null;
+  promptTokens: number | null;
+  contextWindow: number | null;
+  contextWindowSource: 'model' | 'fallback' | null;
+  contextEstimated: boolean;
+  contextRatio: number | null;
+}
+
+export interface SessionStat {
+  id: string;
+  title: string;
+  updatedAt: number;
+  messages: number;
+  turns: number;
+  totalTokens: number;
+  avgLatencyMs: number | null;
+  lastLatencyMs: number | null;
+  lastPromptTokens: number | null;
+  contextWindow: number | null;
+  contextWindowSource: 'model' | 'fallback' | null;
+  contextEstimated: boolean;
+  contextRatio: number | null;
+  lastAt: number | null;
+}
+
+export interface StatsSnapshot {
+  personaId: string;
+  sessions: number;
+  totals: {
+    messages: number;
+    turns: number;
+    totalTokens: number;
+    avgLatencyMs: number | null;
+    lastLatencyMs: number | null;
+  };
+  context: {
+    promptTokens: number | null;
+    window: number | null;
+    source: 'model' | 'fallback' | null;
+    estimated: boolean;
+    ratio: number | null;
+  };
+  perSession: SessionStat[];
+  recent: TurnStat[];
 }
 
 export interface SystemPromptContext {
@@ -506,6 +585,7 @@ export declare class AnimusKernel {
   };
   sleep(): Promise<SleepResult>;
   restore(): RestoreResult;
+  stats(): StatsSnapshot;
   updateProvider(id: string, patch: Partial<ProviderInput> & { newId?: string; clearApiKey?: boolean }): Provider;
   testModel(params: {
     providerId?: string;
@@ -527,6 +607,8 @@ export declare class AnimusKernel {
 export declare function createKernel(options?: KernelOptions): AnimusKernel;
 export declare function buildSystemPrompt(context: SystemPromptContext): string;
 export declare function tokenize(text: string): string[];
+export declare function estimateTokens(text: string): number;
+export declare function estimateMessagesTokens(messages: ChatMessage[]): number;
 export declare function overlapScore(queryTokens: string[], text: string): number;
 export declare function moodFrom(state: Pick<StateSnapshot, 'curiosity' | 'energy' | 'warmth'>): string;
 export declare const MOODS: string[];

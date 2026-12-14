@@ -23,7 +23,7 @@ class FakeLLM {
     return {
       content: '你好，我是内核。',
       reasoning: '先想一下。',
-      usage: { total_tokens: 12 },
+      usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
       finishReason: 'stop',
       model: this.model,
     };
@@ -242,6 +242,43 @@ test('restore 清空记忆、会话与状态，但保留人格和厂商', () => 
   assert.equal(reloaded.persona.get().name, '保留的名字');
   assert.equal(reloaded.providers.list().length, 1);
   reloaded.close();
+});
+
+test('chat 记录回复耗时与上下文使用比例，stats 可聚合', async () => {
+  const kernel = createKernel({
+    dataDir: tempDir(),
+    llm: {
+      baseURL: 'https://a.example/v1',
+      apiKey: 'key-a',
+      model: 'model-a',
+      contextWindow: 10_000,
+    },
+    llmClient: new FakeLLM(),
+    reflection: false,
+  });
+
+  const result = await kernel.chat({ message: '你好' });
+  assert.ok(Number.isFinite(result.latencyMs));
+  assert.equal(result.promptTokens, 100);
+  assert.equal(result.contextWindow, 10_000);
+  assert.equal(result.contextWindowSource, 'model');
+  assert.equal(result.contextEstimated, false);
+  assert.equal(result.contextRatio, 0.01);
+
+  const session = kernel.sessions.get(result.sessionId);
+  const last = session.messages.at(-1);
+  assert.equal(last.latencyMs, result.latencyMs);
+  assert.equal(last.contextRatio, 0.01);
+  assert.equal(last.usage.total_tokens, 120);
+
+  const stats = kernel.stats();
+  assert.equal(stats.totals.turns, 1);
+  assert.equal(stats.totals.totalTokens, 120);
+  assert.equal(stats.sessions, 1);
+  assert.equal(stats.context.ratio, 0.01);
+  assert.equal(stats.recent.length, 1);
+  assert.equal(stats.perSession[0].avgLatencyMs, result.latencyMs);
+  kernel.close();
 });
 
 test('关闭内核会落盘待写入的数据', async () => {

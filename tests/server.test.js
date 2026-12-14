@@ -130,6 +130,15 @@ test('端到端：真实 HTTP 服务 + OpenAI 兼容流式接口', async (t) => 
   assert.match(body, /event: state/);
   assert.match(body, /event: done/);
 
+  const stats = await (await fetch(`${base}/api/stats`)).json();
+  assert.equal(stats.totals.turns, 1);
+  assert.equal(stats.sessions, 1);
+  assert.ok(stats.context.ratio > 0);
+  assert.equal(stats.context.window, 128_000);
+  assert.equal(stats.context.source, 'fallback');
+  assert.equal(stats.recent.length, 1);
+  assert.ok(stats.recent[0].latencyMs >= 0);
+
   const providerList = await (await fetch(`${base}/api/providers`)).json();
   assert.equal(providerList.providers.length, 1);
   assert.equal(providerList.default.providerId, 'default');

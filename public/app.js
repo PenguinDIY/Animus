@@ -34,6 +34,10 @@ const els = {
   settingsModal: $('#settings-modal'),
   settingsModels: $('#settings-models'),
   settingsPersona: $('#settings-persona'),
+  settingsStats: $('#settings-stats'),
+  statCards: $('#stat-cards'),
+  statsSessions: $('#stats-sessions'),
+  statsRecent: $('#stats-recent'),
   settingsTabs: document.querySelectorAll('.settings-tab'),
   personaForm: $('#persona-form'),
   personaSelect: $('#persona-select'),
@@ -167,6 +171,32 @@ function formatTime(ts) {
   return `${d.getMonth() + 1}/${d.getDate()} ${time}`;
 }
 
+function formatClock(ts) {
+  return new Date(ts).toLocaleTimeString('zh-CN', { hour12: false });
+}
+
+function formatDateTime(ts) {
+  if (!ts) return '—';
+  return new Date(ts).toLocaleString('zh-CN', { hour12: false });
+}
+
+function formatLatency(ms) {
+  if (!Number.isFinite(ms)) return '—';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
+function formatNumber(value) {
+  if (!Number.isFinite(Number(value))) return '—';
+  return Number(value).toLocaleString('zh-CN');
+}
+
+function formatRatio(ratio, estimated, source) {
+  if (!Number.isFinite(ratio)) return '—';
+  const prefix = estimated || source === 'fallback' ? '≈' : '';
+  return `${prefix}${(ratio * 100).toFixed(1)}%`;
+}
+
 function showToast(message) {
   let el = document.querySelector('.toast');
   if (!el) {
@@ -282,11 +312,11 @@ function removeIntro() {
   if (intro) intro.remove();
 }
 
-function addUserMessage(text) {
+function addUserMessage(text, ts = Date.now()) {
   removeIntro();
   const el = document.createElement('div');
   el.className = 'msg user';
-  el.innerHTML = `<div class="avatar">你</div><div class="bubble">${escapeHtml(text).replace(/\n/g, '<br />')}</div>`;
+  el.innerHTML = `<div class="avatar">你</div><div class="bubble-wrap"><div class="bubble">${escapeHtml(text).replace(/\n/g, '<br />')}</div><div class="msg-meta">${formatClock(ts)}</div></div>`;
   els.messages.appendChild(el);
   scrollToBottom(true);
 }
@@ -303,15 +333,37 @@ function addAssistantMessage() {
         <div class="reasoning"></div>
       </details>
       <div class="bubble"></div>
+      <div class="msg-meta" hidden></div>
     </div>`;
   els.messages.appendChild(el);
   scrollToBottom(true);
   return {
     el,
     bubble: el.querySelector('.bubble'),
+    meta: el.querySelector('.msg-meta'),
     thought: el.querySelector('.thought'),
     reasoning: el.querySelector('.reasoning'),
   };
+}
+
+function renderAssistantMeta(metaEl, data) {
+  if (!metaEl) return;
+  const ts = data.finishedAt || data.ts || Date.now();
+  const parts = [formatClock(ts)];
+  if (Number.isFinite(data.latencyMs)) parts.push(`回复 ${formatLatency(data.latencyMs)}`);
+  const totalTokens = Number(data.usage?.total_tokens ?? data.tokens);
+  if (Number.isFinite(totalTokens) && totalTokens > 0) parts.push(`${formatNumber(totalTokens)} tok`);
+  if (Number.isFinite(data.contextRatio)) {
+    parts.push(
+      `<span class="meta-context">上下文 ${formatRatio(
+        data.contextRatio,
+        data.contextEstimated,
+        data.contextWindowSource,
+      )}</span>`,
+    );
+  }
+  metaEl.innerHTML = parts.join(' · ');
+  metaEl.hidden = false;
 }
 
 /** 刷新页面后把服务端保存的这段对话接回来，保持连续性。 */
@@ -330,11 +382,12 @@ async function restoreSession() {
 
     for (const message of messages) {
       if (message.role === 'user') {
-        addUserMessage(message.content);
+        addUserMessage(message.content, message.ts);
       } else if (message.role === 'assistant' && message.content) {
         const view = addAssistantMessage();
         view.el.classList.remove('pending');
         view.bubble.innerHTML = renderMarkdown(message.content);
+        renderAssistantMeta(view.meta, message);
         if (message.reasoning) {
           view.thought.hidden = false;
           view.reasoning.textContent = message.reasoning;
@@ -427,6 +480,7 @@ async function handleStream(response, view) {
       }
       case 'done': {
         if (payload.data?.content) content = payload.data.content;
+        renderAssistantMeta(view.meta, payload.data || {});
         break;
       }
       case 'error': {
@@ -1206,16 +1260,98 @@ async function resetPersona() {
   }
 }
 
+function statCard(label, value, sub, accent = false) {
+  return `<div class="stat-card ${accent ? 'accent' : ''}">
+    <div class="label">${escapeHtml(label)}</div>
+    <div class="value">${escapeHtml(String(value))}</div>
+    <div class="sub">${escapeHtml(String(sub))}</div>
+  </div>`;
+}
+
+function renderStats(data) {
+  const totals = data.totals || {};
+  const context = data.context || {};
+  const last = data.recent?.[0];
+  const contextSub = Number.isFinite(context.ratio)
+    ? `${formatNumber(context.promptTokens)} / ${formatNumber(context.window)} tokens${
+        context.source === 'fallback' || context.estimated ? '（估算）' : ''
+      }`
+    : '尚未配置模型上下文窗口';
+
+  els.statCards.innerHTML = [
+    statCard('对话轮数', totals.turns ?? 0, `${totals.messages ?? 0} 条消息`),
+    statCard('会话', data.sessions ?? 0, '当前人格'),
+    statCard('平均回复', formatLatency(totals.avgLatencyMs), '仅统计有计时的轮次'),
+    statCard('最近回复', formatLatency(totals.lastLatencyMs), last ? formatDateTime(last.ts) : '还没有计时数据'),
+    statCard('累计 tokens', formatNumber(totals.totalTokens ?? 0), '来自模型返回的 usage'),
+    statCard('上下文使用', formatRatio(context.ratio, context.estimated, context.source), contextSub, true),
+  ].join('');
+
+  const sessionRows = (data.perSession || [])
+    .map(
+      (session) => `<tr>
+        <td class="title" title="${escapeHtml(session.title)}">${escapeHtml(session.title)}</td>
+        <td>${session.messages}</td>
+        <td>${session.turns}</td>
+        <td>${formatLatency(session.avgLatencyMs)}</td>
+        <td class="${Number(session.contextRatio) > 0.8 ? 'ratio-high' : ''}">${formatRatio(
+          session.contextRatio,
+          session.contextEstimated,
+          session.contextWindowSource,
+        )}</td>
+        <td>${formatDateTime(session.updatedAt)}</td>
+      </tr>`,
+    )
+    .join('');
+  els.statsSessions.innerHTML = `
+    <thead><tr><th>会话</th><th>消息</th><th>轮数</th><th>平均回复</th><th>最近上下文</th><th>更新时间</th></tr></thead>
+    <tbody>${sessionRows || '<tr><td colspan="6" class="empty">还没有会话数据</td></tr>'}</tbody>`;
+
+  const recentRows = (data.recent || [])
+    .map(
+      (item) => `<tr>
+        <td>${formatDateTime(item.ts)}</td>
+        <td class="title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</td>
+        <td>${formatLatency(item.latencyMs)}</td>
+        <td>${formatNumber(item.tokens)}</td>
+        <td class="${Number(item.contextRatio) > 0.8 ? 'ratio-high' : ''}">${formatRatio(
+          item.contextRatio,
+          item.contextEstimated,
+          item.contextWindowSource,
+        )}</td>
+      </tr>`,
+    )
+    .join('');
+  els.statsRecent.innerHTML = `
+    <thead><tr><th>时间</th><th>会话</th><th>回复耗时</th><th>tokens</th><th>上下文</th></tr></thead>
+    <tbody>${recentRows || '<tr><td colspan="5" class="empty">还没有对话数据</td></tr>'}</tbody>`;
+}
+
+async function loadStats() {
+  els.statCards.innerHTML = statCard('加载中', '…', '正在读取统计数据');
+  try {
+    const res = await fetch('/api/stats');
+    if (!res.ok) throw new Error('读取统计失败');
+    renderStats(await res.json());
+  } catch (err) {
+    els.statCards.innerHTML = statCard('统计不可用', '—', err.message);
+    els.statsSessions.innerHTML = '';
+    els.statsRecent.innerHTML = '';
+  }
+}
+
 function switchSettingsTab(tab) {
   for (const button of els.settingsTabs) {
     button.classList.toggle('active', button.dataset.tab === tab);
   }
   els.settingsModels.hidden = tab !== 'models';
   els.settingsPersona.hidden = tab !== 'persona';
+  els.settingsStats.hidden = tab !== 'stats';
   if (tab === 'persona') {
     loadPersona();
     loadPersonas();
   }
+  if (tab === 'stats') loadStats();
 }
 
 function openSettings() {

@@ -20,6 +20,24 @@ export class KernelError extends Error {
   }
 }
 
+/** 粗略 token 估算：中文按字、其他字符按 4 字符/token，用于缺少 usage 时。 */
+export function estimateTokens(text) {
+  const source = String(text || '');
+  let cjk = 0;
+  let other = 0;
+  for (const char of source) {
+    if (/[\u3400-\u9fff\uf900-\ufaff]/.test(char)) cjk += 1;
+    else other += 1;
+  }
+  return Math.ceil(cjk + other / 4);
+}
+
+export function estimateMessagesTokens(messages = []) {
+  let total = 0;
+  for (const message of messages) total += 4 + estimateTokens(message?.content);
+  return Math.max(1, total);
+}
+
 /**
  * Animus 内核。
  *
@@ -354,26 +372,55 @@ export class AnimusKernel {
       })),
     });
 
+    const startedAt = this.options.clock();
     const result = await client.stream(messages, {
       signal,
       onReasoning: (text) => emit({ type: 'reasoning', text }),
       onContent: (text) => emit({ type: 'delta', text }),
     });
+    const finishedAt = this.options.clock();
+    const latencyMs = Math.max(0, finishedAt - startedAt);
+    const usage = result.usage || null;
+    const configuredWindow = Number(target.model.contextWindow) > 0 ? Number(target.model.contextWindow) : null;
+    const contextWindow = configuredWindow || Number(this.options.llm.contextWindowFallback) || null;
+    const contextWindowSource = configuredWindow ? 'model' : 'fallback';
+    const usagePromptTokens = Number(usage?.prompt_tokens);
+    const promptTokens = usagePromptTokens > 0 ? usagePromptTokens : estimateMessagesTokens(messages);
+    const contextEstimated = !(usagePromptTokens > 0);
+    const contextRatio = contextWindow ? Math.min(1, promptTokens / contextWindow) : null;
 
     this.sessions.append(session, 'assistant', result.content, {
       reasoning: result.reasoning ? result.reasoning.slice(0, 8000) : undefined,
       providerId: target.provider.id,
       modelId: target.model.id,
       reasoningEffort: target.reasoningEffort || undefined,
+      ts: finishedAt,
+      startedAt,
+      finishedAt,
+      latencyMs,
+      usage,
+      promptTokens,
+      contextWindow,
+      contextWindowSource,
+      contextEstimated,
+      contextRatio,
     });
     const nextState = this.state.observe(userText, result.content);
     emit({ type: 'state', state: nextState });
     emit({
       type: 'done',
-      usage: result.usage,
+      usage,
       finishReason: result.finishReason,
       model: result.model,
       content: result.content,
+      startedAt,
+      finishedAt,
+      latencyMs,
+      promptTokens,
+      contextWindow,
+      contextWindowSource,
+      contextEstimated,
+      contextRatio,
     });
 
     let memory = null;
@@ -408,6 +455,14 @@ export class AnimusKernel {
       usage: result.usage,
       finishReason: result.finishReason,
       model: result.model,
+      startedAt,
+      finishedAt,
+      latencyMs,
+      promptTokens,
+      contextWindow,
+      contextWindowSource,
+      contextEstimated,
+      contextRatio,
       state: nextState,
       memory,
       recalled,
@@ -424,6 +479,104 @@ export class AnimusKernel {
   recall(query, limit = this.options.memory.recallLimit) {
     this._assertOpen();
     return this.memory.recall(query, limit);
+  }
+
+  /**
+   * 当前人格的对话统计：每轮耗时、token、上下文窗口使用比例。
+   */
+  stats() {
+    this._assertOpen();
+    const sessionList = this.sessions.list();
+    const recent = [];
+    const perSession = [];
+    let messages = 0;
+    let turns = 0;
+    let totalTokens = 0;
+    let latencySum = 0;
+    let latencyCount = 0;
+
+    for (const summary of sessionList) {
+      const session = this.sessions.get(summary.id);
+      if (!session) continue;
+      let sessionTurns = 0;
+      let sessionLatencySum = 0;
+      let sessionLatencyCount = 0;
+      let sessionTokens = 0;
+      let last = null;
+
+      for (const message of session.messages) {
+        messages += 1;
+        if (message.role !== 'assistant') continue;
+        turns += 1;
+        sessionTurns += 1;
+        if (Number.isFinite(message.latencyMs)) {
+          latencySum += message.latencyMs;
+          latencyCount += 1;
+          sessionLatencySum += message.latencyMs;
+          sessionLatencyCount += 1;
+        }
+        const tokens = Number(message.usage?.total_tokens);
+        if (tokens > 0) {
+          totalTokens += tokens;
+          sessionTokens += tokens;
+        }
+        last = message;
+        recent.push({
+          sessionId: session.id,
+          title: session.title,
+          ts: message.ts,
+          startedAt: message.startedAt || null,
+          latencyMs: Number.isFinite(message.latencyMs) ? message.latencyMs : null,
+          tokens: Number.isFinite(tokens) ? tokens : null,
+          promptTokens: Number.isFinite(Number(message.promptTokens)) ? Number(message.promptTokens) : null,
+          contextWindow: Number.isFinite(Number(message.contextWindow)) ? Number(message.contextWindow) : null,
+          contextWindowSource: message.contextWindowSource || null,
+          contextEstimated: Boolean(message.contextEstimated),
+          contextRatio: Number.isFinite(Number(message.contextRatio)) ? Number(message.contextRatio) : null,
+        });
+      }
+
+      perSession.push({
+        id: session.id,
+        title: session.title,
+        updatedAt: session.updatedAt,
+        messages: session.messages.length,
+        turns: sessionTurns,
+        totalTokens: sessionTokens,
+        avgLatencyMs: sessionLatencyCount ? Math.round(sessionLatencySum / sessionLatencyCount) : null,
+        lastLatencyMs: last && Number.isFinite(last.latencyMs) ? last.latencyMs : null,
+        lastPromptTokens: last && Number.isFinite(Number(last.promptTokens)) ? Number(last.promptTokens) : null,
+        contextWindow: last && Number.isFinite(Number(last.contextWindow)) ? Number(last.contextWindow) : null,
+        contextWindowSource: last?.contextWindowSource || null,
+        contextEstimated: Boolean(last?.contextEstimated),
+        contextRatio: last && Number.isFinite(Number(last.contextRatio)) ? Number(last.contextRatio) : null,
+        lastAt: last?.ts || null,
+      });
+    }
+
+    recent.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    const latest = recent[0] || null;
+
+    return {
+      personaId: this.activePersonaId,
+      sessions: sessionList.length,
+      totals: {
+        messages,
+        turns,
+        totalTokens,
+        avgLatencyMs: latencyCount ? Math.round(latencySum / latencyCount) : null,
+        lastLatencyMs: latest?.latencyMs ?? null,
+      },
+      context: {
+        promptTokens: latest?.promptTokens ?? null,
+        window: latest?.contextWindow ?? null,
+        source: latest?.contextWindowSource || null,
+        estimated: latest?.contextEstimated || false,
+        ratio: latest?.contextRatio ?? null,
+      },
+      perSession,
+      recent: recent.slice(0, 12),
+    };
   }
 
   setDefaultModel(providerId, modelId, reasoningEffort) {

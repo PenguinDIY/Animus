@@ -169,6 +169,7 @@
         <div class="settings-tabs" role="tablist">
           <button class="settings-tab active" type="button" data-tab="models" role="tab">模型</button>
           <button class="settings-tab" type="button" data-tab="persona" role="tab">人格</button>
+          <button class="settings-tab" type="button" data-tab="stats" role="tab">统计</button>
         </div>
         <div class="settings-body" id="settings-models">
           <aside class="provider-list">
@@ -304,6 +305,22 @@
               <button type="submit" class="primary-btn" id="persona-save">保存人格</button>
             </div>
           </form>
+        </section>
+
+        <section class="stats-view" id="settings-stats" hidden>
+          <div class="stats-head">
+            <h3>对话统计</h3>
+            <p>当前人格在本机产生的对话、耗时与上下文使用情况。旧消息没有计时数据时显示为 —。</p>
+          </div>
+          <div class="stat-cards" id="stat-cards"></div>
+          <h4 class="stats-section-title">会话</h4>
+          <div class="stats-table-wrap">
+            <table class="stats-table" id="stats-sessions"></table>
+          </div>
+          <h4 class="stats-section-title">最近对话</h4>
+          <div class="stats-table-wrap">
+            <table class="stats-table" id="stats-recent"></table>
+          </div>
         </section>
       </div>
     </div>

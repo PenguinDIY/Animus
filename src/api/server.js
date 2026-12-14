@@ -278,6 +278,11 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/api/stats') {
+        json(res, 200, kernel.stats());
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/api/memories') {
         const q = url.searchParams.get('q') || '';
         const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit')) || 10));
@@ -312,6 +317,13 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
               providerId: message.providerId || null,
               modelId: message.modelId || null,
               reasoningEffort: message.reasoningEffort || null,
+              latencyMs: message.latencyMs ?? null,
+              tokens: message.usage?.total_tokens ?? null,
+              promptTokens: message.promptTokens ?? null,
+              contextWindow: message.contextWindow ?? null,
+              contextWindowSource: message.contextWindowSource || null,
+              contextEstimated: Boolean(message.contextEstimated),
+              contextRatio: message.contextRatio ?? null,
             })),
           },
         });
@@ -380,6 +392,14 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
                     finishReason: event.finishReason,
                     model: event.model,
                     content: event.content,
+                    startedAt: event.startedAt,
+                    finishedAt: event.finishedAt,
+                    latencyMs: event.latencyMs,
+                    promptTokens: event.promptTokens,
+                    contextWindow: event.contextWindow,
+                    contextWindowSource: event.contextWindowSource,
+                    contextEstimated: event.contextEstimated,
+                    contextRatio: event.contextRatio,
                   });
                   break;
                 case 'memory':
