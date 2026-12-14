@@ -142,9 +142,9 @@ const kernel = createKernel({
 
 推理强度目前作用于 OpenAI Chat Completions 与 OpenAI Responses；Anthropic / Gemini 的自有思考参数暂未映射。四个适配器都实现相同的 `stream` / `complete` 形状，代码在 [`src/kernel/protocols.js`](src/kernel/protocols.js)。
 
-## 人格档案
+## 人格预设
 
-面板右上角齿轮 → **设置 → 人格**。保存后下一轮对话生效，不需要重启。
+面板右上角齿轮 → **设置 → 人格**。支持多个独立人格预设，保存后下一轮对话生效，不需要重启。
 
 ![人格设置](docs/settings-persona.png)
 
@@ -155,11 +155,34 @@ const kernel = createKernel({
 - **存在原则**：每行一条，写入“你的存在方式”。
 - **表达风格**：每行一条，写入“表达”部分；状态、记忆与会话主题会自动追加。
 
-人格持久化在 `data/persona.json`（git 忽略，POSIX 0600）。首次运行可以用 `createKernel({ identity })` 播种名称与标语；面板的「恢复默认」会回到内置版本。实现是 [`src/kernel/persona-store.js`](src/kernel/persona-store.js) + [`src/kernel/persona.js`](src/kernel/persona.js)，内核每轮重新构建提示词，所以修改立即生效。
+### 切换与隔离
+
+顶部「人格预设」下拉可以切换人格；**记忆、内在状态、会话与记忆文件都会随人格一起切换**，互不混合。模型厂商与密钥是共享的基础设施，不随人格变化。
+
+- **新建人格**：以当前表单内容为模板，创建后立即切换；不会复制旧人格的记忆。
+- **删除人格**：删除该人格的全部记忆、会话与记忆文件，至少保留一个。
+- 旧版单人格数据会在首次启动时自动迁移到 `personas/default/`。
+
+存储布局：
+
+```
+data/
+├─ providers.json              # 共享的厂商与密钥
+└─ personas/
+   ├─ index.json               # 预设列表与当前人格
+   └─ <persona-id>/
+      ├─ persona.json          # 人格档案
+      ├─ memories.json         # 长期记忆
+      ├─ state.json            # 内在状态
+      ├─ sessions.json         # 会话
+      └─ memory/               # 睡眠记忆文件
+```
+
+切换人格会重新打开该人格的存储；面板会刷新，回到它自己的最近会话视图。实现是 [`src/kernel/personas.js`](src/kernel/personas.js)、[`src/kernel/persona-store.js`](src/kernel/persona-store.js) 与 [`src/kernel/persona.js`](src/kernel/persona.js)。
 
 ## 睡眠
 
-面板左下角的 **「让它睡一觉」**，或调用 `POST /api/sleep`。睡眠会**只保留最近的 10 条记忆**，把更早的记忆整理成一份 Markdown 记忆文件，然后把能量回满。
+面板左下角的 **「让它睡一觉」**，或调用 `POST /api/sleep`。睡眠会**只保留当前人格最近的 10 条记忆**，把更早的记忆整理成一份 Markdown 记忆文件，然后把能量回满。
 
 ![睡眠后的活跃记忆与留存率](docs/sleep.png)
 
@@ -209,19 +232,20 @@ curl -X POST http://127.0.0.1:7788/api/restore \
   --data-binary '{"confirm":"CLEAR"}'
 ```
 
-会删除：
+会删除**当前人格**的：
 
 - 全部长期记忆，包括睡眠整理出的核心记忆
-- `data/memory/` 下的全部记忆文件
+- 当前人格 `memory/` 下的全部记忆文件
 - 全部会话与对话历史
 - 内在状态：轮数、好奇/能量/温度、情绪、睡眠次数与笔记，并重新记录诞生时间
 
 会保留：
 
-- `data/persona.json`：人格档案
+- 其他所有人格预设及其记忆
+- 当前人格的档案（`personas/<id>/persona.json`）
 - `data/providers.json`：厂商、模型与密钥
 
-这是不可撤销操作。返回 `cleared.memories` / `cleared.sessions` 便于确认清除了多少。模块里可直接调用 `kernel.restore()`，终端里用 `/restore confirm`。
+这是不可撤销操作。返回 `cleared.memories` / `cleared.sessions` / `cleared.archives` 便于确认清除了多少。模块里可直接调用 `kernel.restore()`，终端里用 `/restore confirm`。
 
 ## 本地快速验证
 
@@ -300,6 +324,7 @@ Animus/
 │  │  ├─ providers.js         # 厂商/模型注册表、密钥掩码、模型发现
 │  │  ├─ protocols.js         # OpenAI Completions / Responses、Anthropic、Gemini 适配器
 │  │  ├─ persona-store.js     # 人格档案持久化
+│  │  ├─ personas.js          # 多人格预设、切换与迁移
 │  │  ├─ persona.js           # 默认人格与系统提示词构建
 │  │  ├─ sleep.js             # 睡眠记忆文档整理
 │  │  ├─ archive.js           # 记忆文件读写
@@ -331,9 +356,13 @@ Animus/
 | `POST` | `/api/providers/default` | 切换默认厂商/模型，可带 `reasoningEffort` |
 | `POST` | `/api/providers/test` | 测试连接（可用草稿 URL/Key/协议） |
 | `POST` | `/api/providers/models` | 拉取 `GET /models` 列表 |
-| `GET` | `/api/persona` | 读取人格档案 |
-| `PUT` | `/api/persona` | 保存人格档案 |
+| `GET` | `/api/persona` | 读取当前人格档案 |
+| `PUT` | `/api/persona` | 保存当前人格档案 |
 | `POST` | `/api/persona/reset` | 恢复默认人格 |
+| `GET` | `/api/personas` | 人格预设列表与当前 ID |
+| `POST` | `/api/personas` | 新建人格预设（默认以当前人格为模板） |
+| `POST` | `/api/personas/switch` | 切换人格（记忆/状态/会话一起切换） |
+| `DELETE` | `/api/personas?id=` | 删除人格预设 |
 | `POST` | `/api/sleep` | 保留最近 10 条记忆，早期记忆写入记忆文件并恢复能量 |
 | `GET` | `/api/archives` | 记忆文件列表 |
 | `GET` | `/api/archive?name=` | 读取单个 Markdown 记忆文件 |
@@ -356,7 +385,7 @@ curl -N -X POST http://127.0.0.1:7788/api/chat \
 ## 开发与测试
 
 ```bash
-npm test              # 40 项：内核、人格、睡眠与遗忘曲线、还原、厂商、协议、端到端 SSE
+npm test              # 43 项：内核、人格预设、睡眠与遗忘曲线、还原、厂商、协议、端到端 SSE
 npm run dev           # 修改后自动重启
 npm run chat          # 终端对话
 npm run example       # 直接用内核，不经 HTTP

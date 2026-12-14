@@ -1230,6 +1230,64 @@ textarea {
   color: var(--faint);
 }
 
+.persona-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.persona-bar-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.persona-bar-label {
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  color: var(--faint);
+}
+
+.persona-bar select {
+  min-width: 220px;
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  outline: none;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.persona-bar select:focus {
+  border-color: rgba(240, 164, 91, 0.4);
+}
+
+.persona-bar-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.danger-mini {
+  border-color: rgba(226, 112, 95, 0.28);
+  color: #e79a8e;
+}
+
+.danger-mini:hover:not(:disabled) {
+  border-color: rgba(226, 112, 95, 0.5);
+  color: #f2a094;
+}
+
+.danger-mini:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
 .field textarea {
   padding: 10px 11px;
   border: 1px solid var(--line);

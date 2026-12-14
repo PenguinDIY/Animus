@@ -218,6 +218,37 @@ test('端到端：真实 HTTP 服务 + OpenAI 兼容流式接口', async (t) => 
   const personaReset = await (await fetch(`${base}/api/persona/reset`, { method: 'POST' })).json();
   assert.equal(personaReset.persona.name, 'Animus');
 
+  const presetsBefore = await (await fetch(`${base}/api/personas`)).json();
+  assert.equal(presetsBefore.presets.length, 1);
+  assert.equal(presetsBefore.active, 'default');
+
+  const personaCreated = await (
+    await fetch(`${base}/api/personas`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Echo', description: '另一个测试人格' }),
+    })
+  ).json();
+  assert.equal(personaCreated.active, 'echo');
+  assert.equal(personaCreated.presets.length, 2);
+  assert.equal(personaCreated.health.name, 'Echo');
+  assert.equal(personaCreated.memoryCount, 0);
+
+  const personaSwitched = await (
+    await fetch(`${base}/api/personas/switch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'default' }),
+    })
+  ).json();
+  assert.equal(personaSwitched.active, 'default');
+  assert.equal(personaSwitched.health.name, 'Animus');
+
+  const personaDeleted = await (
+    await fetch(`${base}/api/personas?id=echo`, { method: 'DELETE' })
+  ).json();
+  assert.equal(personaDeleted.presets.length, 1);
+
   const sleepResult = await (await fetch(`${base}/api/sleep`, { method: 'POST' })).json();
   assert.equal(sleepResult.ok, true);
   assert.equal(sleepResult.retained, 0);
@@ -226,7 +257,7 @@ test('端到端：真实 HTTP 服务 + OpenAI 兼容流式接口', async (t) => 
   assert.equal(sleepResult.state.energy, 1);
   assert.equal(sleepResult.state.sleeps, 1);
 
-  const archiveDir = path.join(dataDir, 'memory');
+  const archiveDir = path.join(dataDir, 'personas', 'default', 'memory');
   fs.mkdirSync(archiveDir, { recursive: true });
   fs.writeFileSync(path.join(archiveDir, 'test-archive.md'), '# 测试记忆文件\n', 'utf8');
   const archives = await (await fetch(`${base}/api/archives`)).json();

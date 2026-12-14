@@ -36,6 +36,9 @@ const els = {
   settingsPersona: $('#settings-persona'),
   settingsTabs: document.querySelectorAll('.settings-tab'),
   personaForm: $('#persona-form'),
+  personaSelect: $('#persona-select'),
+  personaNew: $('#persona-new'),
+  personaDelete: $('#persona-delete'),
   personaName: $('#persona-name'),
   personaTagline: $('#persona-tagline'),
   personaDescription: $('#persona-description'),
@@ -73,7 +76,7 @@ const els = {
   saveProvider: $('#save-provider'),
 };
 
-const SESSION_KEY = 'animus.session';
+const SESSION_PREFIX = 'animus.session';
 const PROTOCOL_LABELS = {
   'openai-completions': 'OpenAI Chat Completions',
   'openai-responses': 'OpenAI Responses',
@@ -90,7 +93,8 @@ const EFFORT_LABELS = {
   xhigh: '极高',
 };
 
-let sessionId = localStorage.getItem(SESSION_KEY) || null;
+let sessionKey = SESSION_PREFIX;
+let sessionId = null;
 let streaming = false;
 let sleeping = false;
 let toastTimer = null;
@@ -107,6 +111,8 @@ const settings = {
   clearKey: false,
   defaultTouched: false,
   picker: null,
+  personas: [],
+  activePersona: null,
 };
 
 /* ---------------- 基础工具 ---------------- */
@@ -312,7 +318,7 @@ async function restoreSession() {
   try {
     const res = await fetch(`/api/session?id=${encodeURIComponent(sessionId)}`);
     if (!res.ok) {
-      localStorage.removeItem(SESSION_KEY);
+      localStorage.removeItem(sessionKey);
       sessionId = null;
       return false;
     }
@@ -387,7 +393,7 @@ async function handleStream(response, view) {
       case 'meta': {
         if (payload.data?.sessionId) {
           sessionId = payload.data.sessionId;
-          localStorage.setItem(SESSION_KEY, sessionId);
+          localStorage.setItem(sessionKey, sessionId);
         }
         break;
       }
@@ -1024,6 +1030,108 @@ async function loadPersona({ force = false } = {}) {
   }
 }
 
+function renderPersonaPresets() {
+  els.personaSelect.innerHTML = settings.personas
+    .map(
+      (preset) =>
+        `<option value="${escapeHtml(preset.id)}">${escapeHtml(preset.name)}</option>`,
+    )
+    .join('');
+  if (settings.activePersona) els.personaSelect.value = settings.activePersona;
+  els.personaDelete.disabled = settings.personas.length <= 1;
+}
+
+async function loadPersonas() {
+  try {
+    const res = await fetch('/api/personas');
+    const data = await res.json();
+    if (!res.ok) return;
+    settings.personas = data.presets || [];
+    settings.activePersona = data.active;
+    renderPersonaPresets();
+  } catch {
+    /* ignore */
+  }
+}
+
+function reloadApp() {
+  sessionId = null;
+  location.reload();
+}
+
+async function switchPersona(id) {
+  if (!id || id === settings.activePersona) return;
+  const target = settings.personas.find((preset) => preset.id === id);
+  if (!confirm(`切换到「${target?.name || id}」？记忆、状态和会话会一起切换。`)) {
+    renderPersonaPresets();
+    return;
+  }
+  try {
+    const res = await fetch('/api/personas/switch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '切换失败');
+    reloadApp();
+  } catch (err) {
+    showToast(err.message);
+    renderPersonaPresets();
+  }
+}
+
+async function createPersona() {
+  const name = prompt('新人格的名称', '新人格');
+  if (!name || !name.trim()) return;
+  const payload = {
+    name: name.trim(),
+    tagline: els.personaTagline.value.trim(),
+    description: els.personaDescription.value.trim(),
+    principles: splitLines(els.personaPrinciples.value),
+    style: splitLines(els.personaStyle.value),
+    cloneCurrent: true,
+  };
+  els.personaNew.disabled = true;
+  try {
+    const res = await fetch('/api/personas', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '新建失败');
+    reloadApp();
+  } catch (err) {
+    setPersonaStatus(err.message, 'err');
+    els.personaNew.disabled = false;
+  }
+}
+
+async function deletePersona() {
+  const preset = settings.personas.find((item) => item.id === settings.activePersona);
+  if (!preset) return;
+  if (
+    !confirm(
+      `删除人格「${preset.name}」？它的记忆、会话和记忆文件都会删除，且不可撤销。`,
+    )
+  ) {
+    return;
+  }
+  els.personaDelete.disabled = true;
+  try {
+    const res = await fetch(`/api/personas?id=${encodeURIComponent(preset.id)}`, {
+      method: 'DELETE',
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '删除失败');
+    reloadApp();
+  } catch (err) {
+    setPersonaStatus(err.message, 'err');
+    els.personaDelete.disabled = false;
+  }
+}
+
 async function savePersona(event) {
   event.preventDefault();
   const payload = {
@@ -1048,6 +1156,7 @@ async function savePersona(event) {
     fillPersona(data.persona);
     personaLoaded = true;
     updateModelSwitcher(data.health);
+    await loadPersonas();
     setPersonaStatus('已保存。下一轮对话会使用新的人格。', 'ok');
   } catch (err) {
     setPersonaStatus(err.message, 'err');
@@ -1080,7 +1189,10 @@ function switchSettingsTab(tab) {
   }
   els.settingsModels.hidden = tab !== 'models';
   els.settingsPersona.hidden = tab !== 'persona';
-  if (tab === 'persona') loadPersona();
+  if (tab === 'persona') {
+    loadPersona();
+    loadPersonas();
+  }
 }
 
 function openSettings() {
@@ -1186,7 +1298,7 @@ async function executeRestore() {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || '还原失败');
-    localStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(sessionKey);
     sessionId = null;
     location.reload();
   } catch (err) {
@@ -1265,7 +1377,7 @@ els.reset.addEventListener('click', async () => {
   } catch {
     /* ignore */
   }
-  localStorage.removeItem(SESSION_KEY);
+  localStorage.removeItem(sessionKey);
   sessionId = null;
   location.reload();
 });
@@ -1311,6 +1423,9 @@ for (const tab of els.settingsTabs) {
 
 els.personaForm.addEventListener('submit', savePersona);
 els.personaReset.addEventListener('click', resetPersona);
+els.personaSelect.addEventListener('change', () => switchPersona(els.personaSelect.value));
+els.personaNew.addEventListener('click', createPersona);
+els.personaDelete.addEventListener('click', deletePersona);
 
 els.settingsModal.addEventListener('click', (event) => {
   if (event.target.hasAttribute('data-close') || event.target.closest('[data-close]')) closeSettings();
@@ -1433,6 +1548,16 @@ async function boot() {
     const [healthRes, stateRes] = await Promise.all([fetch('/api/health'), fetch('/api/state')]);
     const health = await healthRes.json();
     updateModelSwitcher(health);
+    sessionKey = `${SESSION_PREFIX}.${health.personaId || 'default'}`;
+    const storedSession = localStorage.getItem(sessionKey);
+    const legacySession = localStorage.getItem(SESSION_PREFIX);
+    if (storedSession) {
+      sessionId = storedSession;
+    } else if (health.personaId === 'default' && legacySession) {
+      sessionId = legacySession;
+      localStorage.setItem(sessionKey, legacySession);
+      localStorage.removeItem(SESSION_PREFIX);
+    }
     if (!health.hasKey) {
       setStatus('error', '未配置密钥');
       showToast('尚未配置模型密钥：点击右上角设置添加厂商，或复制 .env.example 为 .env。');

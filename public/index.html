@@ -249,8 +249,20 @@
           <form class="persona-editor" id="persona-form" autocomplete="off">
             <div class="persona-intro">
               <h3>人格档案</h3>
-              <p>这些文字会进入每轮对话的系统提示词。保存后下一轮生效，不需要重启。</p>
+              <p>每个人格拥有独立的记忆、状态、会话与记忆文件。切换人格会一起切换它们。</p>
             </div>
+
+            <div class="persona-bar">
+              <div class="persona-bar-main">
+                <span class="persona-bar-label">人格预设</span>
+                <select id="persona-select" aria-label="人格预设"></select>
+              </div>
+              <div class="persona-bar-actions">
+                <button type="button" class="mini" id="persona-new">＋ 新建人格</button>
+                <button type="button" class="mini danger-mini" id="persona-delete">删除</button>
+              </div>
+            </div>
+
             <div class="field-grid">
               <label class="field">
                 <span>名称</span>
@@ -300,8 +312,8 @@
         </header>
         <div class="confirm-body">
           <p>
-            会删除全部长期记忆（含核心记忆）、记忆文件、全部会话，以及内在状态（轮数、情绪、能量、睡眠记录）。
-            人格与模型配置会保留。
+            会删除当前人格的全部长期记忆（含核心记忆）、记忆文件、会话，以及内在状态（轮数、情绪、能量、睡眠记录）。
+            其他人格预设不受影响；人格与模型配置会保留。
           </p>
           <label class="field">
             <span>输入「清除」以确认</span>

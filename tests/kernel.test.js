@@ -155,7 +155,7 @@ test('人格修改后下一轮系统提示词与健康信息同步更新', async
   assert.match(system, /你是 Mira/);
   assert.match(system, /只说实话/);
   assert.match(system, /句子很短/);
-  assert.ok(fs.existsSync(path.join(dir, 'persona.json')));
+  assert.ok(fs.existsSync(path.join(dir, 'personas', 'default', 'persona.json')));
   kernel.close();
 
   const reloaded = createKernel({ dataDir: dir, llmClient: new FakeLLM(), reflection: false });
@@ -181,7 +181,7 @@ test('sleep 只保留最近 10 条记忆，较早的记忆写成记忆文件', a
   assert.equal(result.warning, null);
   assert.equal(kernel.memory.size, 10);
 
-  const archivePath = path.join(dir, result.archiveFile);
+  const archivePath = path.join(dir, 'personas', 'default', result.archiveFile);
   assert.ok(fs.existsSync(archivePath));
   const archive = fs.readFileSync(archivePath, 'utf8');
   assert.match(archive, /Animus 睡眠记忆/);
@@ -211,7 +211,7 @@ test('记忆文件整理失败时回退为摘要列表，仍保留最近 10 条'
   assert.equal(result.memoryCount, 10);
   assert.match(result.warning, /摘要|整理失败/);
   assert.ok(result.archiveFile);
-  assert.ok(fs.existsSync(path.join(dir, result.archiveFile)));
+  assert.ok(fs.existsSync(path.join(dir, 'personas', 'default', result.archiveFile)));
   kernel.close();
 });
 
@@ -250,8 +250,8 @@ test('关闭内核会落盘待写入的数据', async () => {
   kernel.remember({ summary: '关掉之前也要记住' });
   kernel.close();
 
-  assert.ok(fs.existsSync(path.join(dir, 'memories.json')));
-  const raw = JSON.parse(fs.readFileSync(path.join(dir, 'memories.json'), 'utf8'));
+  assert.ok(fs.existsSync(path.join(dir, 'personas', 'default', 'memories.json')));
+  const raw = JSON.parse(fs.readFileSync(path.join(dir, 'personas', 'default', 'memories.json'), 'utf8'));
   assert.equal(raw.episodes.length, 1);
 });
 

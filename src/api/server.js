@@ -179,7 +179,11 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
       }
 
       if (req.method === 'GET' && pathname === '/api/persona') {
-        json(res, 200, { persona: kernel.persona.get() });
+        json(res, 200, {
+          persona: kernel.persona.get(),
+          active: kernel.activePersonaId,
+          presets: kernel.listPersonas().presets,
+        });
         return;
       }
 
@@ -196,6 +200,31 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/api/personas') {
+        json(res, 200, kernel.listPersonas());
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/personas') {
+        const body = await readJson(req);
+        const snapshot = kernel.createPersona(body);
+        json(res, 201, { ...snapshot, health: kernel.health() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/personas/switch') {
+        const body = await readJson(req);
+        const snapshot = kernel.switchPersona(String(body.id || ''));
+        json(res, 200, { ...snapshot, health: kernel.health() });
+        return;
+      }
+
+      if (req.method === 'DELETE' && pathname === '/api/personas') {
+        const snapshot = kernel.deletePersona(url.searchParams.get('id') || '');
+        json(res, 200, { ...snapshot, health: kernel.health() });
+        return;
+      }
+
       if (req.method === 'POST' && pathname === '/api/sleep') {
         const result = await kernel.sleep();
         json(res, 200, result);
@@ -203,13 +232,13 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
       }
 
       if (req.method === 'GET' && pathname === '/api/archives') {
-        json(res, 200, { files: listArchives(kernel.dataDir) });
+        json(res, 200, { files: listArchives(kernel.archiveDir) });
         return;
       }
 
       if (req.method === 'GET' && pathname === '/api/archive') {
         const name = url.searchParams.get('name') || '';
-        const content = readArchive(kernel.dataDir, name);
+        const content = readArchive(kernel.archiveDir, name);
         if (content === null) {
           json(res, 404, { error: '记忆文件不存在' });
           return;

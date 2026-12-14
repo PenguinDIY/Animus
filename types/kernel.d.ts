@@ -35,6 +35,23 @@ export interface Persona {
   style: string[];
 }
 
+export interface PersonaPreset {
+  id: string;
+  name: string;
+  tagline: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PersonasSnapshot {
+  active: string;
+  presets: PersonaPreset[];
+  persona: Persona;
+  state: StateSnapshot;
+  memoryCount: number;
+  sessionCount: number;
+}
+
 export interface MemoryEpisode {
   id: string;
   ts: number;
@@ -236,6 +253,7 @@ export interface KernelHealth {
   uptimeSec: number;
   provider: string | null;
   providerName: string;
+  personaId: string;
   model: string;
   reasoningEffort: string | null;
   baseURL: string;
@@ -396,6 +414,25 @@ export declare class PersonaStore {
   reset(): Persona;
 }
 
+export declare class PersonaPresetStore {
+  constructor(options?: { dataDir?: string; seed?: Identity; clock?: () => number });
+  activeId(): string | null;
+  activeDir(): string;
+  dirFor(id: string): string;
+  list(): PersonaPreset[];
+  get(id: string): PersonaPreset | undefined;
+  allocateId(name: string): string;
+  create(input: { id?: string; name: string; tagline?: string }): PersonaPreset;
+  updateMeta(id: string, patch: { name?: string; tagline?: string }): void;
+  switch(id: string): PersonaPreset;
+  remove(id: string): PersonaPreset | undefined;
+}
+
+export declare class PersonaPresetError extends Error {
+  status: number;
+  constructor(message: string, status?: number);
+}
+
 export declare function normalizePersona(input?: Partial<Persona>): Persona;
 export declare const DEFAULT_PERSONA: Persona;
 
@@ -435,6 +472,9 @@ export declare class AnimusKernel {
   constructor(options?: KernelOptions);
   readonly identity: Required<Identity>;
   readonly persona: PersonaStore;
+  readonly presets: PersonaPresetStore;
+  readonly activePersonaId: string;
+  readonly archiveDir: string;
   readonly llm: LLMClientLike | null;
   readonly memory: MemoryStore;
   readonly state: SelfState;
@@ -448,6 +488,10 @@ export declare class AnimusKernel {
   setDefaultModel(providerId: string, modelId: string, reasoningEffort?: string): ProviderDefault;
   updatePersona(patch?: Partial<Persona>): Persona;
   resetPersona(): Persona;
+  listPersonas(): { presets: PersonaPreset[]; active: string };
+  switchPersona(id: string): PersonasSnapshot;
+  createPersona(input?: Partial<Persona> & { name?: string; cloneCurrent?: boolean }): PersonasSnapshot;
+  deletePersona(id: string): PersonasSnapshot;
   sleep(): Promise<SleepResult>;
   restore(): RestoreResult;
   updateProvider(id: string, patch: Partial<ProviderInput> & { newId?: string; clearApiKey?: boolean }): Provider;

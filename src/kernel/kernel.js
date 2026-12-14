@@ -4,7 +4,8 @@ import { SelfState } from './state.js';
 import { SessionStore } from './session.js';
 import { ProviderStore } from './providers.js';
 import { PersonaStore } from './persona-store.js';
-import { buildSystemPrompt } from './persona.js';
+import { PersonaPresetStore } from './personas.js';
+import { buildSystemPrompt, DEFAULT_PERSONA } from './persona.js';
 import { summarizeExchange } from './reflection.js';
 import { summarizeMemoriesForArchive, fallbackArchiveBody } from './sleep.js';
 import { writeSleepArchive, clearArchives } from './archive.js';
@@ -41,9 +42,10 @@ export class AnimusKernel {
    */
   constructor(options = {}) {
     this.options = resolveOptions(options);
-    this.persona = new PersonaStore({
-      dir: this.options.dataDir,
+    this.presets = new PersonaPresetStore({
+      dataDir: this.options.dataDir,
       seed: this.options.identity,
+      clock: this.options.clock,
     });
     this.providers = new ProviderStore({
       dir: this.options.dataDir,
@@ -52,24 +54,101 @@ export class AnimusKernel {
     });
     this.clientFactory = options.clientFactory || ((config) => createProtocolClient(config));
     this._injectedClient = options.llmClient || null;
-    this.memory = new MemoryStore({
-      dir: this.options.dataDir,
-      ...this.options.memory,
-      clock: this.options.clock,
-    });
-    this.state = new SelfState({ dir: this.options.dataDir, clock: this.options.clock });
-    this.sessions = new SessionStore({
-      dir: this.options.dataDir,
-      ...this.options.session,
-      clock: this.options.clock,
-    });
+    this._openPersonaStores();
     this.createdAt = this.options.clock();
     this._closed = false;
     this._sleeping = false;
   }
 
+  /** 打开当前人格自己的记忆、状态、会话与人格文件。 */
+  _openPersonaStores() {
+    const dir = this.presets.activeDir();
+    this.persona = new PersonaStore({ dir, seed: this.options.identity });
+    this.memory = new MemoryStore({
+      dir,
+      ...this.options.memory,
+      clock: this.options.clock,
+    });
+    this.state = new SelfState({ dir, clock: this.options.clock });
+    this.sessions = new SessionStore({
+      dir,
+      ...this.options.session,
+      clock: this.options.clock,
+    });
+  }
+
   get dataDir() {
     return this.options.dataDir;
+  }
+
+  /** 当前人格的记忆文件目录（睡眠归档也在这个目录下）。 */
+  get archiveDir() {
+    return this.memory.dir;
+  }
+
+  get activePersonaId() {
+    return this.presets.activeId();
+  }
+
+  listPersonas() {
+    return { presets: this.presets.list(), active: this.presets.activeId() };
+  }
+
+  _personaSnapshot() {
+    return {
+      active: this.presets.activeId(),
+      presets: this.presets.list(),
+      persona: this.persona.get(),
+      state: this.state.snapshot(),
+      memoryCount: this.memory.size,
+      sessionCount: this.sessions.list().length,
+    };
+  }
+
+  /**
+   * 切换人格：记忆、内在状态与会话一起切换，互不混合。
+   */
+  switchPersona(id) {
+    this._assertOpen();
+    if (this._sleeping) throw new KernelError('正在睡觉，无法切换人格', 409);
+    if (!this.presets.get(id)) throw new KernelError('人格不存在', 404);
+    if (id === this.presets.activeId()) return this._personaSnapshot();
+    this.memory.flush();
+    this.sessions.flush();
+    this.presets.switch(id);
+    this._openPersonaStores();
+    return this._personaSnapshot();
+  }
+
+  /**
+   * 新建人格预设。默认以当前人格为模板（不复制记忆），创建后立即切换。
+   */
+  createPersona(input = {}) {
+    this._assertOpen();
+    if (this._sleeping) throw new KernelError('正在睡觉，无法新建人格', 409);
+    const base = input.cloneCurrent === false ? DEFAULT_PERSONA : this.persona.get();
+    const name = String(input.name || '').trim() || `${base.name} 副本`;
+    const tagline = input.tagline !== undefined ? String(input.tagline) : base.tagline;
+    const preset = this.presets.create({ name, tagline });
+    const persona = new PersonaStore({ dir: this.presets.dirFor(preset.id) });
+    persona.update({
+      name,
+      tagline,
+      description: input.description !== undefined ? input.description : base.description,
+      principles: input.principles !== undefined ? input.principles : base.principles,
+      style: input.style !== undefined ? input.style : base.style,
+    });
+    this.presets.updateMeta(preset.id, { name, tagline });
+    return this.switchPersona(preset.id);
+  }
+
+  deletePersona(id) {
+    this._assertOpen();
+    if (this._sleeping) throw new KernelError('正在睡觉，无法删除人格', 409);
+    const wasActive = this.presets.activeId() === id;
+    this.presets.remove(id);
+    if (wasActive) this._openPersonaStores();
+    return this._personaSnapshot();
   }
 
   /** 当前人格的身份摘要；名称与标语随人格设置实时变化。 */
@@ -150,6 +229,7 @@ export class AnimusKernel {
       uptimeSec: Math.round((this.options.clock() - this.createdAt) / 1000),
       provider: provider?.id || (client ? 'injected' : null),
       providerName: provider?.name || (client ? '注入客户端' : ''),
+      personaId: this.activePersonaId,
       model: client?.model || model?.id || '',
       reasoningEffort: target?.reasoningEffort || null,
       baseURL,
@@ -311,12 +391,22 @@ export class AnimusKernel {
   /** 更新人格档案，下一轮对话生效。 */
   updatePersona(patch = {}) {
     this._assertOpen();
-    return this.persona.update(patch);
+    const persona = this.persona.update(patch);
+    this.presets.updateMeta(this.presets.activeId(), {
+      name: persona.name,
+      tagline: persona.tagline,
+    });
+    return persona;
   }
 
   resetPersona() {
     this._assertOpen();
-    return this.persona.reset();
+    const persona = this.persona.reset();
+    this.presets.updateMeta(this.presets.activeId(), {
+      name: persona.name,
+      tagline: persona.tagline,
+    });
+    return persona;
   }
 
   /**
@@ -361,7 +451,7 @@ export class AnimusKernel {
 
         try {
           archive = writeSleepArchive({
-            dir: this.options.dataDir,
+            dir: this.memory.dir,
             at: now,
             memories: older,
             retainedCount: keep.length,
@@ -418,7 +508,7 @@ export class AnimusKernel {
     if (this._sleeping) throw new KernelError('正在睡觉，无法还原', 409);
     const memories = this.memory.size;
     const sessions = this.sessions.clear();
-    const archives = clearArchives(this.options.dataDir);
+    const archives = clearArchives(this.memory.dir);
     this.memory.clear();
     const state = this.state.reset();
     return {
