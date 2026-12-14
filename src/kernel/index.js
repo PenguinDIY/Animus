@@ -10,7 +10,12 @@ export {
   maskKey,
   PROVIDER_PROTOCOLS,
 } from './providers.js';
-export { buildSystemPrompt, DEFAULT_PERSONA } from './persona.js';
+export {
+  buildSystemPrompt,
+  buildStableSystemPrompt,
+  buildRuntimeContext,
+  DEFAULT_PERSONA,
+} from './persona.js';
 export { PersonaStore, PersonaError, normalizePersona } from './persona-store.js';
 export { PersonaPresetStore, PersonaPresetError } from './personas.js';
 export { BUILTIN_PERSONAS } from './preset-library.js';

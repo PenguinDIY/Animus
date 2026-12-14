@@ -263,6 +263,7 @@ function renderContextPopover() {
     ? [
         ['system', '系统提示词', formatCompactTokens(breakdown.system)],
         ['memory', '长期记忆', formatCompactTokens(breakdown.memory)],
+        ['runtime', '运行时状态', formatCompactTokens(breakdown.runtime)],
         ['tools', '工具定义', breakdown.tools > 0 ? formatCompactTokens(breakdown.tools) : '未启用'],
         ['conversation', '对话消息', formatCompactTokens(breakdown.conversation)],
         ['other', '其它开销', formatCompactTokens(breakdown.other)],

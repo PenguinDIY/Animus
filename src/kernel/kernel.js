@@ -6,7 +6,7 @@ import { ProviderStore } from './providers.js';
 import { PersonaStore } from './persona-store.js';
 import { PersonaPresetStore } from './personas.js';
 import { BUILTIN_PERSONAS } from './preset-library.js';
-import { buildSystemPrompt, DEFAULT_PERSONA } from './persona.js';
+import { buildStableSystemPrompt, buildRuntimeContext, DEFAULT_PERSONA } from './persona.js';
 import { summarizeExchange } from './reflection.js';
 import { summarizeMemoriesForArchive, fallbackArchiveBody } from './sleep.js';
 import { writeSleepArchive, clearArchives } from './archive.js';
@@ -355,18 +355,45 @@ export class AnimusKernel {
   }
 
   _buildMessages({ session, userText, recalled }) {
-    const builder = this.options.systemPromptBuilder || buildSystemPrompt;
-    const system = builder({
+    const history = session.messages
+      .filter((message) => message.role === 'user' || message.role === 'assistant')
+      .map((message) => ({ role: message.role, content: message.content }));
+
+    if (this.options.systemPromptBuilder) {
+      const builder = this.options.systemPromptBuilder;
+      const system = builder({
+        identity: this.identity,
+        persona: this.persona.get(),
+        state: this.state.snapshot(),
+        memories: recalled,
+        session,
+      });
+      return {
+        messages: [{ role: 'system', content: system }, ...history, { role: 'user', content: userText }],
+        system,
+        runtime: '',
+        history,
+        userText,
+      };
+    }
+
+    const system = buildStableSystemPrompt({
       identity: this.identity,
       persona: this.persona.get(),
+    });
+    const runtime = buildRuntimeContext({
       state: this.state.snapshot(),
       memories: recalled,
       session,
     });
-    const history = session.messages
-      .filter((message) => message.role === 'user' || message.role === 'assistant')
-      .map((message) => ({ role: message.role, content: message.content }));
-    return [{ role: 'system', content: system }, ...history, { role: 'user', content: userText }];
+    const userContent = runtime ? `${runtime}\n\n---\n\n${userText}` : userText;
+    return {
+      messages: [{ role: 'system', content: system }, ...history, { role: 'user', content: userContent }],
+      system,
+      runtime,
+      history,
+      userText,
+    };
   }
 
   /**
@@ -395,12 +422,17 @@ export class AnimusKernel {
     const recalled = this.memory.recall(userText);
     // 被回忆的记忆得到强化，留存曲线变平（间隔重复）
     this.memory.rehearse(recalled.map((memory) => memory.id));
-    const messages = this._buildMessages({ session, userText, recalled });
-    const systemText = messages[0]?.content || '';
-    const conversationText = messages.slice(1);
-    const systemTokens = estimateTokens(systemText);
-    const memoryTokens = recalled.reduce((sum, memory) => sum + estimateTokens(memory.summary), 0);
-    const conversationTokens = estimateMessagesTokens(conversationText);
+    const built = this._buildMessages({ session, userText, recalled });
+    const { messages } = built;
+    const systemTokens = estimateTokens(built.system);
+    const runtimeTokens = estimateTokens(built.runtime);
+    const memoryTokens = built.runtime
+      ? recalled.reduce((sum, memory) => sum + estimateTokens(memory.summary), 0)
+      : 0;
+    const conversationTokens = estimateMessagesTokens([
+      ...built.history,
+      { role: 'user', content: built.userText },
+    ]);
     this.sessions.append(session, 'user', userText);
 
     const emit = (event) => {
@@ -454,22 +486,25 @@ export class AnimusKernel {
         : estimateTokens(result.content || result.reasoning);
     const tps = latencyMs > 0 ? Number(((completionTokens / latencyMs) * 1000).toFixed(1)) : null;
 
-    let systemBase = Math.max(0, systemTokens - memoryTokens);
+    let systemPart = systemTokens;
     let memoryPart = memoryTokens;
+    let runtimePart = Math.max(0, runtimeTokens - memoryTokens);
     let conversationPart = conversationTokens;
     let toolsPart = 0;
-    let estimatedSum = systemBase + memoryPart + conversationPart + toolsPart;
+    let estimatedSum = systemPart + memoryPart + runtimePart + conversationPart + toolsPart;
     if (estimatedSum > promptTokens && estimatedSum > 0) {
       const scale = promptTokens / estimatedSum;
-      systemBase *= scale;
+      systemPart *= scale;
       memoryPart *= scale;
+      runtimePart *= scale;
       conversationPart *= scale;
       toolsPart *= scale;
       estimatedSum = promptTokens;
     }
     const contextBreakdown = {
-      system: Math.round(systemBase),
+      system: Math.round(systemPart),
       memory: Math.round(memoryPart),
+      runtime: Math.round(runtimePart),
       tools: Math.round(toolsPart),
       conversation: Math.round(conversationPart),
       other: Math.max(0, Math.round(promptTokens - estimatedSum)),

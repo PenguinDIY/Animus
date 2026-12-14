@@ -261,6 +261,7 @@ curl -X POST http://127.0.0.1:7788/api/restore \
 
 - 系统提示词
 - 长期记忆
+- 运行时状态（内在状态、会话主题、时间）
 - 工具定义（当前未启用时为 0）
 - 对话消息
 - 其它模板开销
@@ -272,7 +273,7 @@ curl -X POST http://127.0.0.1:7788/api/restore \
 - **每条消息的时间点**：用户消息显示发送时间，Animus 消息显示回复完成时间。
 - **回复耗时与 TPS**：从请求开始到流结束的毫秒数，TPS = completion tokens / 秒。
 - **token 用量**：优先来自模型返回的 `usage`；缺失时按上下文内容估算。
-- **缓存命中率**：`cached_tokens / prompt_tokens`，兼容 OpenAI 的 `prompt_tokens_details.cached_tokens`、DeepSeek 的 `prompt_cache_hit_tokens` 与 Anthropic 的 `cache_read_input_tokens`。
+- **缓存命中率**：`cached_tokens / prompt_tokens`，兼容 OpenAI 的 `prompt_tokens_details.cached_tokens`、DeepSeek 的 `prompt_cache_hit_tokens` 与 Anthropic 的 `cache_read_input_tokens`。服务商通常只对**相同前缀且达到最小长度（常见为 1024 tokens）**的请求做缓存，短对话显示 0% 是正常的；稳定人格提示词与本轮运行时状态已经分开，对话变长后前缀缓存才有机会命中。
 - **上下文窗口使用比例**：`prompt_tokens / contextWindow`。窗口优先取模型配置里的「上下文」；未配置时使用 `ANIMUS_CONTEXT_WINDOW_FALLBACK`，默认 **1,000,000**（1M），并在界面上标 `≈`。
 - **聚合**：对话轮数、会话数、平均/最近回复、累计 tokens、每个会话的平均耗时与最近上下文。
 
@@ -425,7 +426,7 @@ curl -N -X POST http://127.0.0.1:7788/api/chat \
 ## 开发与测试
 
 ```bash
-npm test              # 46 项：内核、人格预设与能力边界、睡眠、统计、还原、厂商、协议、端到端 SSEnpm run dev           # 修改后自动重启
+npm test              # 47 项：内核、人格预设与能力边界、睡眠、统计、还原、厂商、协议、端到端 SSEnpm run dev           # 修改后自动重启
 npm run chat          # 终端对话
 npm run example       # 直接用内核，不经 HTTP
 npm run check:secrets # 提交前密钥扫描

@@ -1184,6 +1184,7 @@ textarea {
 
 .context-legend .dot.system { background: #8d8798; }
 .context-legend .dot.memory { background: #b48cff; }
+.context-legend .dot.runtime { background: #d7a35b; }
 .context-legend .dot.tools { background: #5fd0c5; }
 .context-legend .dot.conversation { background: #6ea8ff; }
 .context-legend .dot.other { background: #5c5668; }

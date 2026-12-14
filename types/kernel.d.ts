@@ -100,6 +100,7 @@ export interface StateSnapshot {
 export interface ContextBreakdown {
   system: number;
   memory: number;
+  runtime: number;
   tools: number;
   conversation: number;
   other: number;
@@ -641,6 +642,15 @@ export declare class AnimusKernel {
 
 export declare function createKernel(options?: KernelOptions): AnimusKernel;
 export declare function buildSystemPrompt(context: SystemPromptContext): string;
+export declare function buildStableSystemPrompt(context?: {
+  identity?: Identity;
+  persona?: Persona;
+}): string;
+export declare function buildRuntimeContext(context: {
+  state: StateSnapshot;
+  memories?: MemoryEpisode[];
+  session?: Pick<Session, 'title'>;
+}): string;
 export declare function tokenize(text: string): string[];
 export declare function estimateTokens(text: string): number;
 export declare function estimateMessagesTokens(messages: ChatMessage[]): number;

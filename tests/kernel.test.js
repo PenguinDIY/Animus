@@ -277,6 +277,7 @@ test('chat 记录回复耗时与上下文使用比例，stats 可聚合', async 
   assert.equal(
     result.contextBreakdown.system +
       result.contextBreakdown.memory +
+      result.contextBreakdown.runtime +
       result.contextBreakdown.tools +
       result.contextBreakdown.conversation +
       result.contextBreakdown.other,

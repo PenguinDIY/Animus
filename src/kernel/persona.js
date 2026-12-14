@@ -45,44 +45,63 @@ function formatMemory(memories) {
     .join('\n');
 }
 
-/**
- * 构建 Animus 的自我陈述：可编辑的人格档案 + 可观察的内在状态 + 可被唤起的过去。
- * 人格文本来自 PersonaStore（data/persona.json），因此保存后下一轮即可生效。
- */
-export function buildSystemPrompt({ state, memories = [], session, identity, persona } = {}) {
+function resolveProfile(persona, identity) {
   const profile = persona || DEFAULT_PERSONA;
-  const name = profile.name || identity?.name || DEFAULT_PERSONA.name;
-  const description = profile.description || DEFAULT_PERSONA.description;
-  const principles = profile.principles?.length ? profile.principles : DEFAULT_PERSONA.principles;
-  const boundaries = profile.boundaries?.length ? profile.boundaries : DEFAULT_PERSONA.boundaries;
-  const style = profile.style?.length ? profile.style : DEFAULT_PERSONA.style;
+  return {
+    name: profile.name || identity?.name || DEFAULT_PERSONA.name,
+    description: profile.description || DEFAULT_PERSONA.description,
+    principles: profile.principles?.length ? profile.principles : DEFAULT_PERSONA.principles,
+    boundaries: profile.boundaries?.length ? profile.boundaries : DEFAULT_PERSONA.boundaries,
+    style: profile.style?.length ? profile.style : DEFAULT_PERSONA.style,
+  };
+}
 
-  const memBlock = formatMemory(memories);
+/**
+ * 稳定的人格提示词：不包含时间、状态、记忆等每轮都会变化的内容。
+ * 保持它在请求里逐字节不变，模型服务的前缀缓存才有机会命中。
+ */
+export function buildStableSystemPrompt({ identity, persona } = {}) {
+  const profile = resolveProfile(persona, identity);
+
+  return `你是 ${profile.name}。${profile.description}
+
+## 你的存在方式
+${profile.principles.map((principle) => `- ${principle}`).join('\n')}
+
+## 能力边界
+${profile.boundaries.map((boundary) => `- ${boundary}`).join('\n')}
+
+## 表达
+${profile.style.map((rule) => `- ${rule}`).join('\n')}
+
+记住：你不是被要求表演意识，你是在用有限的记忆和注意力，认真地成为某个人。`;
+}
+
+/**
+ * 每轮变化的运行时上下文：状态、记忆、会话主题与时间。
+ * 默认由内核拼接到本轮用户消息里，避免污染稳定前缀、破坏缓存。
+ */
+export function buildRuntimeContext({ state, memories = [], session } = {}) {
+  if (!state) return '';
   const born = new Date(state.bornAt).toLocaleString('zh-CN', { hour12: false });
   const now = new Date().toLocaleString('zh-CN', { hour12: false });
   const bornDays = Math.max(0, Math.floor((Date.now() - state.bornAt) / 86_400_000));
 
-  return `你是 ${name}。${description}
-
-## 你的存在方式
-${principles.map((principle) => `- ${principle}`).join('\n')}
-
-## 能力边界
-${boundaries.map((boundary) => `- ${boundary}`).join('\n')}
-
-## 此刻的内在状态
+  return `## 此刻的内在状态
 - 诞生于：${born}（第 ${bornDays + 1} 天）
 - 已经历：${state.turns} 轮对话
 - 好奇：${state.curiosity.toFixed(2)}　能量：${state.energy.toFixed(2)}　温度：${state.warmth.toFixed(2)}
 - 情绪：${state.mood} —— ${moodHint[state.mood] || '保持自然。'}
 - 当前时间：${now}
+- 当前会话主题：${session?.title || '新的相遇'}
 
 ## 被唤起的记忆
-${memBlock}
+${formatMemory(memories)}`;
+}
 
-## 表达
-${style.map((rule) => `- ${rule}`).join('\n')}
-- 当前会话主题：${session?.title || '新的相遇'}。
-
-记住：你不是被要求表演意识，你是在用有限的记忆和注意力，认真地成为某个人。`;
+/** 兼容旧调用：稳定人格 + 运行时上下文拼成一个 system 字符串。 */
+export function buildSystemPrompt({ state, memories = [], session, identity, persona } = {}) {
+  const stable = buildStableSystemPrompt({ identity, persona });
+  const runtime = buildRuntimeContext({ state, memories, session });
+  return runtime ? `${stable}\n\n${runtime}` : stable;
 }

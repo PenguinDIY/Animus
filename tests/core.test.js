@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { SelfState, moodFrom } from '../src/kernel/state.js';
 import { SessionStore } from '../src/kernel/session.js';
-import { buildSystemPrompt } from '../src/kernel/persona.js';
+import { buildSystemPrompt, buildStableSystemPrompt, buildRuntimeContext } from '../src/kernel/persona.js';
 
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'animus-test-'));
 
@@ -103,4 +103,29 @@ test('系统提示词包含人格、状态与被唤起的记忆', () => {
   assert.match(prompt, /意识的连续性/);
   assert.match(prompt, /不隐瞒/);
   assert.match(prompt, /## 能力边界/);
+});
+
+test('稳定人格提示词不含运行时内容，状态与记忆单独生成', () => {
+  const stable = buildStableSystemPrompt();
+  const stableAgain = buildStableSystemPrompt();
+  assert.equal(stable, stableAgain);
+  assert.doesNotMatch(stable, /当前时间/);
+  assert.doesNotMatch(stable, /好奇：/);
+
+  const runtime = buildRuntimeContext({
+    state: {
+      bornAt: Date.now() - 86_400_000,
+      turns: 2,
+      curiosity: 0.7,
+      energy: 0.6,
+      warmth: 0.5,
+      mood: '专注',
+    },
+    memories: [{ ts: Date.now(), summary: '一条会被注入的记忆' }],
+    session: { title: '缓存测试' },
+  });
+  assert.match(runtime, /当前时间/);
+  assert.match(runtime, /专注/);
+  assert.match(runtime, /一条会被注入的记忆/);
+  assert.match(runtime, /缓存测试/);
 });
