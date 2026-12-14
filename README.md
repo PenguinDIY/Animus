@@ -227,7 +227,9 @@ curl -X POST http://127.0.0.1:7788/api/restore \
 
 要求：**Node.js ≥ 20**（零运行时依赖，不需要 `npm install`）。
 
-**Windows 可以直接双击 [`启动 Animus.cmd`](<启动 Animus.cmd>)**：自动查找 Node（包括 DSH 自带的运行时）、检查 `.env`、启动服务并打开 <http://127.0.0.1:7788>；如果服务已经在运行，则只打开页面。首次使用若缺少密钥，会打开 `.env` 让你填写。
+**Windows 可以直接双击 [`启动 Animus.cmd`](<启动 Animus.cmd>)**：自动查找 Node（包括 DSH 自带的运行时）、检查 `.env`、启动服务并打开 <http://127.0.0.1:7788>。首次使用若缺少密钥，会打开 `.env` 让你填写。
+
+如果端口上已经有服务在运行，启动器会提示「已运行」并**停住窗口**，只打开页面，不会悄悄启动第二个实例；这时双击 [`停止 Animus.cmd`](<停止 Animus.cmd>) 可以关闭它。停止脚本会找出所有从本仓库启动的 `node.exe`（并校验端口占用者），确认后结束进程。
 
 命令行方式：
 
@@ -309,6 +311,7 @@ Animus/
 ├─ public/                    # 面板（纯 API 客户端，无内核代码）
 ├─ examples/embed.mjs         # 无 HTTP 的内核嵌入示例
 ├─ 启动 Animus.cmd            # Windows 双击启动
+├─ 停止 Animus.cmd            # Windows 双击停止
 ├─ scripts/                   # cli / verify / check-secrets
 ├─ types/                     # 公共 TypeScript 声明
 ├─ tests/                     # node:test
