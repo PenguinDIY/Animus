@@ -11,6 +11,13 @@ import { summarizeExchange } from './reflection.js';
 import { summarizeMemoriesForArchive, fallbackArchiveBody } from './sleep.js';
 import { writeSleepArchive, clearArchives } from './archive.js';
 import { resolveOptions } from './options.js';
+import {
+  AvatarStreamFilter,
+  buildAvatarPrompt,
+  mergeAvatarControls,
+  parseAvatarBlocks,
+  resolveAvatarPolicy,
+} from './avatar.js';
 
 export class KernelError extends Error {
   constructor(message, status = 500) {
@@ -354,7 +361,7 @@ export class AnimusKernel {
     };
   }
 
-  _buildMessages({ session, userText, recalled }) {
+  _buildMessages({ session, userText, recalled, avatarPrompt = '' }) {
     const history = session.messages
       .filter((message) => message.role === 'user' || message.role === 'assistant')
       .map((message) => ({ role: message.role, content: message.content }));
@@ -368,10 +375,13 @@ export class AnimusKernel {
         memories: recalled,
         session,
       });
+      const runtime = avatarPrompt;
+      const userContent = runtime ? `${runtime}\n\n---\n\n${userText}` : userText;
       return {
-        messages: [{ role: 'system', content: system }, ...history, { role: 'user', content: userText }],
+        messages: [{ role: 'system', content: system }, ...history, { role: 'user', content: userContent }],
         system,
-        runtime: '',
+        runtime,
+        memoryInRuntime: false,
         history,
         userText,
       };
@@ -381,16 +391,18 @@ export class AnimusKernel {
       identity: this.identity,
       persona: this.persona.get(),
     });
-    const runtime = buildRuntimeContext({
+    const baseRuntime = buildRuntimeContext({
       state: this.state.snapshot(),
       memories: recalled,
       session,
     });
+    const runtime = avatarPrompt ? [baseRuntime, avatarPrompt].filter(Boolean).join('\n\n') : baseRuntime;
     const userContent = runtime ? `${runtime}\n\n---\n\n${userText}` : userText;
     return {
       messages: [{ role: 'system', content: system }, ...history, { role: 'user', content: userContent }],
       system,
       runtime,
+      memoryInRuntime: true,
       history,
       userText,
     };
@@ -399,8 +411,9 @@ export class AnimusKernel {
   /**
    * 进行一轮对话。
    *
-   * 通过 onEvent 实时推送：meta / reasoning / delta / state / done / memory。
+   * 通过 onEvent 实时推送：meta / reasoning / delta / avatar / state / done / memory。
    * 传入 providerId / modelId 可临时覆盖默认模型，不改变全局设置。
+   * 传入 avatar 能力对象后，会启用虚拟形象控制块；控制块永远不会出现在 delta 与最终正文里。
    */
   async chat({
     sessionId,
@@ -411,6 +424,7 @@ export class AnimusKernel {
     providerId,
     modelId,
     reasoningEffort,
+    avatar,
   } = {}) {
     this._assertOpen();
     const userText = String(message ?? '').trim();
@@ -422,11 +436,13 @@ export class AnimusKernel {
     const recalled = this.memory.recall(userText);
     // 被回忆的记忆得到强化，留存曲线变平（间隔重复）
     this.memory.rehearse(recalled.map((memory) => memory.id));
-    const built = this._buildMessages({ session, userText, recalled });
+    const avatarPolicy = resolveAvatarPolicy(avatar);
+    const avatarPrompt = avatarPolicy.active ? buildAvatarPrompt(avatar, avatarPolicy) : '';
+    const built = this._buildMessages({ session, userText, recalled, avatarPrompt });
     const { messages } = built;
     const systemTokens = estimateTokens(built.system);
     const runtimeTokens = estimateTokens(built.runtime);
-    const memoryTokens = built.runtime
+    const memoryTokens = built.memoryInRuntime
       ? recalled.reduce((sum, memory) => sum + estimateTokens(memory.summary), 0)
       : 0;
     const conversationTokens = estimateMessagesTokens([
@@ -461,11 +477,50 @@ export class AnimusKernel {
     });
 
     const startedAt = this.options.clock();
+    const avatarFilter = new AvatarStreamFilter(avatar);
+    const directives = [];
+    let streamedAny = false;
+    let streamedRaw = '';
+    let streamedClean = '';
+
+    const emitFiltered = (filterResult) => {
+      for (const segment of filterResult.events) {
+        if (segment.type === 'text') {
+          if (!segment.text) continue;
+          streamedClean += segment.text;
+          emit({ type: 'delta', text: segment.text });
+        } else if (segment.type === 'avatar') {
+          const { type, ...directive } = segment;
+          directives.push(directive);
+          emit({ type: 'avatar', ...directive });
+        }
+      }
+    };
+
     const result = await client.stream(messages, {
       signal,
       onReasoning: (text) => emit({ type: 'reasoning', text }),
-      onContent: (text) => emit({ type: 'delta', text }),
+      onContent: (text) => {
+        streamedAny = true;
+        const chunk = String(text ?? '');
+        streamedRaw += chunk;
+        emitFiltered(avatarFilter.push(chunk));
+      },
     });
+    emitFiltered(avatarFilter.end());
+
+    let content = streamedClean;
+    if (!streamedAny || !streamedRaw) {
+      // 有些注入的客户端只返回 content、不触发 onContent；此时在结束后统一过滤。
+      const parsed = parseAvatarBlocks(String(result.content ?? ''), avatar);
+      for (const directive of parsed.directives) {
+        directives.push(directive);
+        emit({ type: 'avatar', ...directive });
+      }
+      content = parsed.text;
+    }
+    const avatarControl = mergeAvatarControls(directives);
+
     const finishedAt = this.options.clock();
     const latencyMs = Math.max(0, finishedAt - startedAt);
     const usage = result.usage || null;
@@ -510,7 +565,8 @@ export class AnimusKernel {
       other: Math.max(0, Math.round(promptTokens - estimatedSum)),
     };
 
-    this.sessions.append(session, 'assistant', result.content, {
+    this.sessions.append(session, 'assistant', content, {
+      ...(avatarControl ? { avatar: avatarControl } : {}),
       reasoning: result.reasoning ? result.reasoning.slice(0, 8000) : undefined,
       providerId: target.provider.id,
       modelId: target.model.id,
@@ -531,14 +587,15 @@ export class AnimusKernel {
       tps,
       contextBreakdown,
     });
-    const nextState = this.state.observe(userText, result.content);
+    const nextState = this.state.observe(userText, content);
     emit({ type: 'state', state: nextState });
     emit({
       type: 'done',
       usage,
       finishReason: result.finishReason,
       model: result.model,
-      content: result.content,
+      content,
+      avatar: avatarControl,
       startedAt,
       finishedAt,
       latencyMs,
@@ -555,17 +612,17 @@ export class AnimusKernel {
     });
 
     let memory = null;
-    if (reflect && result.content) {
+    if (reflect && content) {
       try {
         const summarized = await summarizeExchange({
           llm: client,
           userText,
-          assistantText: result.content,
+          assistantText: content,
         });
         memory = this.memory.add({
           sessionId: session.id,
           user: userText,
-          assistant: result.content,
+          assistant: content,
           summary: summarized.summary,
           keywords: summarized.keywords,
           salience: summarized.salience,
@@ -581,7 +638,8 @@ export class AnimusKernel {
       providerId: target.provider.id,
       modelId: target.model.id,
       reasoningEffort: target.reasoningEffort,
-      content: result.content,
+      content,
+      avatar: avatarControl,
       reasoning: result.reasoning,
       usage: result.usage,
       finishReason: result.finishReason,

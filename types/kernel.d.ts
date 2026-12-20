@@ -106,11 +106,76 @@ export interface ContextBreakdown {
   other: number;
 }
 
+export type AvatarActionType = 'expression' | 'motion';
+
+/** 能力对象里的动作声明；为了健壮性也允许直接传动作名字符串。 */
+export interface AvatarActionCapability {
+  name: string;
+  type?: AvatarActionType;
+  description?: string;
+}
+
+/** 调用方通过 kernel.chat({ avatar }) / POST /api/chat 的 avatar 字段传入。 */
+export interface AvatarCapabilities {
+  /** 提供该数组时只允许其中的动作；不提供则不限制动作名。可含 { name, type, description } 或纯字符串。 */
+  actions?: Array<AvatarActionCapability | string>;
+  /** 提供该数组时只允许其中的音色；不提供则不限制音色名。 */
+  voices?: string[];
+}
+
+export interface AvatarSpeech {
+  /** 非空朗读文本；空字符串会被丢弃 */
+  text?: string;
+  /** 清理后的音色名；不在 voices 中（若提供）时会被丢弃 */
+  voice?: string;
+  /** 0.5–2.0，越界会被夹紧 */
+  speed?: number;
+}
+
+export interface AvatarAction {
+  type: AvatarActionType;
+  name: string;
+}
+
+/** 单个 <avatar> 块归一化后的控制指令。没有可用的 speech / actions 字段时不会产生指令。 */
+export interface AvatarControl {
+  speech?: AvatarSpeech;
+  actions?: AvatarAction[];
+}
+
+/** 多个控制块合并后的最终指令；actions 始终存在（最多 4 个，已去重）。 */
+export interface AvatarDirective {
+  speech?: AvatarSpeech;
+  actions: AvatarAction[];
+}
+
+/** avatar 能力解析后的内部策略（供 buildAvatarPrompt / 过滤器使用）。 */
+export interface AvatarPolicy {
+  active: boolean;
+  /** null 表示未限制；空数组表示一个都不允许 */
+  actions: Array<{ name: string; type: string | null; description: string }> | null;
+  voices: string[] | null;
+}
+
+export type AvatarFilterEvent =
+  | { type: 'text'; text: string }
+  | ({ type: 'avatar' } & AvatarControl);
+
+export interface AvatarFilterResult {
+  /** 本次过滤后可以显示的正文 */
+  text: string;
+  /** 本次解析出的控制指令 */
+  directives: AvatarControl[];
+  /** 按出现顺序混合的文本与控制事件 */
+  events: AvatarFilterEvent[];
+}
+
 export interface SessionMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
   ts: number;
   reasoning?: string;
+  avatar?: AvatarDirective;
   providerId?: string | null;
   modelId?: string | null;
   reasoningEffort?: string | null;
@@ -238,6 +303,7 @@ export type KernelEvent =
     }
   | { type: 'reasoning'; text: string }
   | { type: 'delta'; text: string }
+  | ({ type: 'avatar' } & AvatarControl)
   | { type: 'state'; state: StateSnapshot }
   | {
       type: 'done';
@@ -245,6 +311,7 @@ export type KernelEvent =
       finishReason: string | null;
       model: string;
       content: string;
+      avatar: AvatarDirective | null;
       startedAt: number;
       finishedAt: number;
       latencyMs: number;
@@ -271,6 +338,8 @@ export interface ChatParams {
   providerId?: string;
   modelId?: string;
   reasoningEffort?: string;
+  /** 传入能力对象启用虚拟形象控制块；true 等同空对象（不限制动作与音色） */
+  avatar?: AvatarCapabilities | true;
 }
 
 export interface ChatResult {
@@ -279,6 +348,7 @@ export interface ChatResult {
   modelId: string;
   reasoningEffort: string | null;
   content: string;
+  avatar: AvatarDirective | null;
   reasoning: string;
   usage: Record<string, unknown> | null;
   finishReason: string | null;
@@ -658,6 +728,42 @@ export declare function overlapScore(queryTokens: string[], text: string): numbe
 export declare function moodFrom(state: Pick<StateSnapshot, 'curiosity' | 'energy' | 'warmth'>): string;
 export declare const MOODS: string[];
 export declare const KERNEL_VERSION: string;
+
+export declare const AVATAR_OPEN_TAG: string;
+export declare const AVATAR_CLOSE_TAG: string;
+export declare const MAX_AVATAR_ACTIONS: number;
+/** 归一化并校验单个控制块；格式非法或没有可用字段时返回 null。 */
+export declare function normalizeAvatarControl(
+  raw: unknown,
+  options?: AvatarCapabilities | true,
+): AvatarControl | null;
+export declare function resolveAvatarPolicy(avatar?: AvatarCapabilities | true | null): AvatarPolicy;
+/** 合并多个控制块：speech 字段后者覆盖前者，actions 去重并最多保留 4 个。 */
+export declare function mergeAvatarControls(directives?: AvatarControl[]): AvatarDirective | null;
+export declare function buildAvatarPrompt(
+  capabilities?: AvatarCapabilities | true | null,
+  policy?: AvatarPolicy,
+): string;
+export declare function stripCodeFences(text: string): string;
+export declare function parseAvatarBlocks(
+  text: string,
+  capabilities?: AvatarCapabilities | true | null,
+): { text: string; directives: AvatarControl[] };
+export declare function stripAvatarBlocks(
+  text: string,
+  capabilities?: AvatarCapabilities | true | null,
+): string;
+
+export declare class AvatarStreamFilter {
+  constructor(capabilities?: AvatarCapabilities | true | null);
+  push(chunk: string): AvatarFilterResult;
+  end(): AvatarFilterResult;
+}
+
+export declare function createAvatarStreamFilter(
+  capabilities?: AvatarCapabilities | true | null,
+): AvatarStreamFilter;
+export declare const createAvatarFilter: typeof createAvatarStreamFilter;
 export declare const DEFAULT_OPTIONS: {
   dataDir: string;
   llm: Required<LLMOptions>;

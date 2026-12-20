@@ -80,12 +80,49 @@ kernel.close();
 | --- | --- |
 | `meta` | 会话 id、模型、本轮召回到的记忆 |
 | `reasoning` | 思维链增量（`reasoning_content`） |
-| `delta` | 正文增量 |
+| `delta` | 正文增量（永远不包含 `<avatar>` 控制块） |
+| `avatar` | 校验后的虚拟形象控制指令（`speech` / `actions`），每个控制块一条 |
 | `state` | 本轮结束后的内在状态 |
-| `done` | 用量、结束原因、完整正文 |
+| `done` | 用量、结束原因、完整正文，以及合并后的 `avatar` |
 | `memory` | 本轮沉淀的记忆与记忆总数 |
 
-`chat()` 的返回值同时包含 `content`、`reasoning`、`usage`、`state`、`memory`、`recalled`，不关心流式的调用方可以直接读返回值。
+`chat()` 的返回值同时包含 `content`、`avatar`、`reasoning`、`usage`、`state`、`memory`、`recalled`，不关心流式的调用方可以直接读返回值。`content` 是去掉控制块后的干净正文；`avatar` 是所有控制块合并后的最终指令，没有有效指令时为 `null`。
+
+### 虚拟形象控制块（avatar）
+
+上层应用可以给 `kernel.chat()` 传一个 `avatar` 能力对象，让模型用隐藏的 `<avatar>` 控制块描述虚拟形象的动作与语音：
+
+```js
+const result = await kernel.chat({
+  message: '和我打个招呼吧',
+  avatar: {
+    actions: [
+      { name: 'smile', type: 'expression', description: '开心微笑' },
+      { name: 'wave', type: 'motion', description: '挥手' },
+    ],
+    voices: ['test_voice'],
+  },
+  onEvent(event) {
+    if (event.type === 'avatar') console.log('动作 / 语音：', event.speech, event.actions);
+  },
+});
+console.log(result.content, result.avatar); // avatar 为 { speech?, actions } 或 null
+```
+
+模型在普通回复中可以插入一个或多个这样的块：
+
+```
+<avatar>{"speech":{"text":"可选朗读文本","voice":"可选音色名","speed":1.0},"actions":[{"type":"expression","name":"smile"},{"type":"motion","name":"wave"}]}</avatar>
+```
+
+- 块内是 JSON，也容忍包在 Markdown 代码围栏里的 JSON。块可以位于回复的开头、中间或结尾，也可以跨流式 chunk。
+- `speech` 可选：`text` 必须是非空字符串，`voice` 必须是非空字符串，`speed` 会被夹紧到 0.5–2.0；没有字段留下时省略 `speech`。
+- `actions` 可选：`type` 只能是 `expression` 或 `motion`，`name` 非空；每块最多 4 个，按 `type+name` 去重。
+- 提供 `actions` / `voices` 数组时，只有数组里的动作名 / 音色名会被接受（`actions` 也允许直接写动作名字符串）；不提供时接受任何语法合法的名称。`avatar: true` 等同于 `{}`，仍然会注入说明提示词，但不限制动作与音色。
+- 能力提示词作为**运行时**内容拼在本轮用户消息里，不进入稳定的 system prompt，因此不会破坏模型侧的前缀缓存。
+- 多个块会按顺序各发一条 `avatar` 事件；`speech` 的字段按“后者覆盖前者”合并，`actions` 拼接、去重后最多保留 4 个。最终结果放在 `done` 事件与 `chat()` 返回值的 `avatar` 字段里，没有有效指令时为 `null`。
+- 格式错误、未闭合或无法解析的块不会产生指令，但同样会从可见文本中移除，原始 JSON 不会泄漏给用户或 TTS。
+- 最终干净正文用于 `delta`、`done.content`、会话存储、状态观察与记忆沉淀；控制指令会作为 `avatar` 元数据记录在存储的助手消息上。
 
 ### 自定义人格
 
@@ -361,6 +398,7 @@ Animus/
 │  │  ├─ session.js           # 会话持久化
 │  │  ├─ providers.js         # 厂商/模型注册表、密钥掩码、模型发现
 │  │  ├─ protocols.js         # OpenAI Completions / Responses、Anthropic、Gemini 适配器
+│  │  ├─ avatar.js            # <avatar> 控制块解析、流式过滤与运行时提示词
 │  │  ├─ persona-store.js     # 人格档案持久化
 │  │  ├─ personas.js          # 多人格预设、切换与迁移
 │  │  ├─ preset-library.js    # 内置人设库（猫娘 / 大肥鱼）
@@ -413,7 +451,7 @@ Animus/
 | `GET` | `/api/sessions` | 会话列表 |
 | `GET` | `/api/session?id=` | 单个会话的历史消息 |
 | `POST` | `/api/session/reset` | 清空某会话（长期记忆保留） |
-| `POST` | `/api/chat` | 对话，`text/event-stream` |
+| `POST` | `/api/chat` | 对话，`text/event-stream`；body 可带 `avatar` 能力对象 |
 
 ```bash
 curl -N -X POST http://127.0.0.1:7788/api/chat \
@@ -421,12 +459,25 @@ curl -N -X POST http://127.0.0.1:7788/api/chat \
   --data-binary '{"message":"你今天在想什么？"}'
 ```
 
-事件序列：`meta → reasoning* → delta* → state → done → memory? → end`；失败时发送 `error`。
+事件序列：`meta → reasoning* → (delta | avatar)* → state → done → memory? → end`；`avatar` 与 `delta` 会按控制块在回复中出现的位置交错出现；失败时发送 `error`。
+
+`/api/chat` 的请求体是 `{ message, sessionId?, avatar? }`。`avatar` 与 `kernel.chat()` 的能力对象相同（见[虚拟形象控制块](#虚拟形象控制块avatar)），例如：
+
+```bash
+curl -N -X POST http://127.0.0.1:7788/api/chat \
+  -H "Content-Type: application/json" \
+  --data-binary '{"message":"和我打个招呼","avatar":{"actions":[{"name":"smile","type":"expression","description":"开心微笑"}],"voices":["test_voice"]}}'
+```
+
+- 每个有效控制块会额外发送一条 `event: avatar`，`data` 为 `{ speech?, actions? }`。
+- `done` 事件的 `data` 增加 `avatar` 字段，值为合并后的 `{ speech?, actions }`，没有有效指令时为 `null`。
+- `delta` 的 `text` 与 `done.content` 始终是不含控制块的干净正文。
 
 ## 开发与测试
 
 ```bash
-npm test              # 47 项：内核、人格预设与能力边界、睡眠、统计、还原、厂商、协议、端到端 SSEnpm run dev           # 修改后自动重启
+npm test              # 60 项：内核、avatar 控制块、人格预设与能力边界、睡眠、统计、还原、厂商、协议、端到端 SSE
+npm run dev           # 修改后自动重启
 npm run chat          # 终端对话
 npm run example       # 直接用内核，不经 HTTP
 npm run check:secrets # 提交前密钥扫描

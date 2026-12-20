@@ -24,3 +24,18 @@ export { writeSleepArchive, listArchives, readArchive, clearArchives, memoryDir 
 export { retentionOf } from './memory.js';
 export { createProtocolClient, OpenAIResponsesClient, AnthropicClient, GeminiClient } from './protocols.js';
 export { resolveOptions, DEFAULT_OPTIONS, DEFAULT_IDENTITY, KERNEL_VERSION } from './options.js';
+export {
+  AVATAR_OPEN_TAG,
+  AVATAR_CLOSE_TAG,
+  MAX_AVATAR_ACTIONS,
+  normalizeAvatarControl,
+  resolveAvatarPolicy,
+  mergeAvatarControls,
+  buildAvatarPrompt,
+  AvatarStreamFilter,
+  createAvatarStreamFilter,
+  createAvatarFilter,
+  parseAvatarBlocks,
+  stripAvatarBlocks,
+  stripCodeFences,
+} from './avatar.js';

@@ -331,6 +331,7 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
                 completionTokens: message.completionTokens ?? null,
                 tps: message.tps ?? null,
                 contextBreakdown: message.contextBreakdown || null,
+                avatar: message.avatar || null,
               };
             }),
           },
@@ -371,6 +372,7 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
           await kernel.chat({
             sessionId: body.sessionId ? String(body.sessionId) : undefined,
             message,
+            avatar: body.avatar,
             signal: abort.signal,
             onEvent: (event) => {
               switch (event.type) {
@@ -391,6 +393,12 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
                 case 'delta':
                   sseSend(res, 'delta', { text: event.text });
                   break;
+                case 'avatar':
+                  sseSend(res, 'avatar', {
+                    ...(event.speech ? { speech: event.speech } : {}),
+                    ...(event.actions ? { actions: event.actions } : {}),
+                  });
+                  break;
                 case 'state':
                   sseSend(res, 'state', event.state);
                   break;
@@ -400,6 +408,7 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
                     finishReason: event.finishReason,
                     model: event.model,
                     content: event.content,
+                    avatar: event.avatar,
                     startedAt: event.startedAt,
                     finishedAt: event.finishedAt,
                     latencyMs: event.latencyMs,

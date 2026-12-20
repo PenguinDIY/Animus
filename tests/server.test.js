@@ -6,6 +6,8 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createKernel } from '../src/kernel/index.js';
+import { createApiServer } from '../src/api/server.js';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -315,4 +317,156 @@ test('端到端：真实 HTTP 服务 + OpenAI 兼容流式接口', async (t) => 
   assert.equal(stateAfterRestore.state.turns, 0);
   assert.equal(stateAfterRestore.state.energy, 0.7);
   assert.equal(stateAfterRestore.memoryCount, 0);
+});
+
+function parseSse(body) {
+  const events = [];
+  for (const rawChunk of String(body).split(/\r?\n\r?\n/)) {
+    if (!rawChunk.trim()) continue;
+    let event = null;
+    const dataLines = [];
+    for (const line of rawChunk.split(/\r?\n/)) {
+      if (line.startsWith('event:')) event = line.slice(6).trim();
+      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+    }
+    if (!event) continue;
+    const rawData = dataLines.join('\n');
+    let data = rawData;
+    try {
+      data = rawData ? JSON.parse(rawData) : null;
+    } catch {
+      /* keep raw */
+    }
+    events.push({ event, data });
+  }
+  return events;
+}
+
+class AvatarSseLLM {
+  constructor(raw) {
+    this.model = 'sse-avatar-model';
+    this.baseURL = 'http://fake.local/v1';
+    this.hasKey = true;
+    this.raw = raw;
+    this.seenMessages = [];
+  }
+
+  async stream(messages, options = {}) {
+    this.seenMessages.push(messages);
+    for (let index = 0; index < this.raw.length; index += 4) {
+      options.onContent?.(this.raw.slice(index, index + 4));
+    }
+    return {
+      content: this.raw,
+      reasoning: '',
+      usage: { prompt_tokens: 12, completion_tokens: 6, total_tokens: 18 },
+      finishReason: 'stop',
+      model: this.model,
+    };
+  }
+
+  async complete() {
+    return {
+      content: '{"summary":"http","keywords":[],"salience":0.5}',
+      reasoning: '',
+      usage: { total_tokens: 3 },
+      model: this.model,
+    };
+  }
+}
+
+test('HTTP SSE：/api/chat 转发 avatar 事件，done 包含干净正文与合并指令', async (t) => {
+  const raw =
+    '你好<avatar>{"speech":{"text":"朗读","voice":"test_voice","speed":1},"actions":[{"type":"expression","name":"smile"}]}</avatar>' +
+    '，世界<avatar>{"actions":[{"type":"motion","name":"wave"}]}</avatar>！';
+  const llm = new AvatarSseLLM(raw);
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'animus-avatar-sse-'));
+  const kernel = createKernel({ dataDir, llmClient: llm, reflection: false });
+  const errors = [];
+  const server = createApiServer({
+    kernel,
+    publicDir: null,
+    logger: { error: (...args) => errors.push(args.map(String).join(' ')) },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections?.();
+    });
+    kernel.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const port = server.address().port;
+  const res = await fetch(`http://127.0.0.1:${port}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      message: '和我打个招呼',
+      avatar: {
+        actions: [
+          { name: 'smile', type: 'expression', description: '开心微笑' },
+          { name: 'wave', type: 'motion', description: '挥手' },
+        ],
+        voices: ['test_voice'],
+      },
+    }),
+  });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /text\/event-stream/);
+
+  const body = await res.text();
+  assert.ok(!body.includes('<avatar>'));
+  assert.ok(!body.includes('</avatar>'));
+
+  const events = parseSse(body);
+  const types = events.map((event) => event.event);
+  assert.equal(types[0], 'meta');
+  assert.equal(types.at(-1), 'end');
+
+  const deltaText = events
+    .filter((event) => event.event === 'delta')
+    .map((event) => event.data.text)
+    .join('');
+  assert.equal(deltaText, '你好，世界！');
+  assert.ok(
+    events
+      .filter((event) => event.event === 'delta')
+      .every((event) => !event.data.text.includes('avatar')),
+  );
+
+  const avatarEvents = events.filter((event) => event.event === 'avatar');
+  assert.deepEqual(
+    avatarEvents.map((event) => event.data),
+    [
+      {
+        speech: { text: '朗读', voice: 'test_voice', speed: 1 },
+        actions: [{ type: 'expression', name: 'smile' }],
+      },
+      { actions: [{ type: 'motion', name: 'wave' }] },
+    ],
+  );
+
+  const done = events.find((event) => event.event === 'done');
+  assert.equal(done.data.content, '你好，世界！');
+  assert.deepEqual(done.data.avatar, {
+    speech: { text: '朗读', voice: 'test_voice', speed: 1 },
+    actions: [
+      { type: 'expression', name: 'smile' },
+      { type: 'motion', name: 'wave' },
+    ],
+  });
+
+  // 原有事件顺序保持不变：meta → (delta / avatar)* → state → done → end
+  assert.ok(types.indexOf('avatar') < types.indexOf('state'));
+  assert.ok(types.indexOf('state') < types.indexOf('done'));
+  assert.ok(types.indexOf('done') < types.indexOf('end'));
+
+  // body.avatar 确实传给了 kernel.chat，并进入了运行时提示词。
+  const sent = llm.seenMessages.at(-1);
+  assert.doesNotMatch(sent.find((message) => message.role === 'system').content, /<avatar>/);
+  assert.match(sent.at(-1).content, /开心微笑/);
+  assert.match(sent.at(-1).content, /test_voice/);
+  assert.equal(errors.length, 0, errors.join('\n'));
 });
