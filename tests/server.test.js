@@ -470,3 +470,30 @@ test('HTTP SSE：/api/chat 转发 avatar 事件，done 包含干净正文与合�
   assert.match(sent.at(-1).content, /test_voice/);
   assert.equal(errors.length, 0, errors.join('\n'));
 });
+
+test('HTTP SSE：时间线逐块透传，恢复正文并保留跨段相同动作', async (t) => {
+  const wave = { type: 'motion', name: 'wave' };
+  const segments = [{ text: '你好！', actions: [wave] }, { text: '再见。', actions: [wave] }];
+  const raw = segments.map((item) => `<avatar>${JSON.stringify({ segments: [item] })}</avatar>`).join('\n');
+  const llm = new AvatarSseLLM(`  ${raw}\n`);
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'animus-timeline-'));
+  const kernel = createKernel({ dataDir, llmClient: llm, reflection: false });
+  const server = createApiServer({ kernel, publicDir: null });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    kernel.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const res = await fetch(`http://127.0.0.1:${server.address().port}/api/chat`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: '打招呼', avatar: { timeline: true, actions: [wave] } }),
+  });
+  const events = parseSse(await res.text());
+  const data = (name) => events.filter((e) => e.event === name).map((e) => e.data);
+  assert.match(llm.seenMessages[0].at(-1).content, /segments/);
+  assert.deepEqual(data('delta'), [{ text: '你好！再见。' }]);
+  assert.deepEqual(data('avatar'), segments.map((item) => ({ segments: [item] })));
+  assert.deepEqual(data('done')[0].avatar, { actions: [], segments });
+  assert.equal(data('done')[0].content, '你好！再见。');
+});

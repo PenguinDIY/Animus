@@ -15,7 +15,6 @@ import {
   AvatarStreamFilter,
   buildAvatarPrompt,
   mergeAvatarControls,
-  parseAvatarBlocks,
   resolveAvatarPolicy,
 } from './avatar.js';
 
@@ -478,21 +477,22 @@ export class AnimusKernel {
 
     const startedAt = this.options.clock();
     const avatarFilter = new AvatarStreamFilter(avatar);
-    const directives = [];
+    let directives = [];
     let streamedAny = false;
-    let streamedRaw = '';
     let streamedClean = '';
 
-    const emitFiltered = (filterResult) => {
+    const emitFiltered = (filterResult, streamText = true) => {
       for (const segment of filterResult.events) {
         if (segment.type === 'text') {
           if (!segment.text) continue;
+          const holdWhitespace = avatarPolicy.timeline && !streamedClean.trim();
           streamedClean += segment.text;
-          emit({ type: 'delta', text: segment.text });
+          const text = holdWhitespace ? streamedClean : segment.text;
+          if (streamText && (!holdWhitespace || text.trim())) emit({ type: 'delta', text });
         } else if (segment.type === 'avatar') {
           const { type, ...directive } = segment;
           directives.push(directive);
-          emit({ type: 'avatar', ...directive });
+          if (!avatarPolicy.timeline) emit({ type: 'avatar', ...directive });
         }
       }
     };
@@ -501,23 +501,23 @@ export class AnimusKernel {
       signal,
       onReasoning: (text) => emit({ type: 'reasoning', text }),
       onContent: (text) => {
-        streamedAny = true;
         const chunk = String(text ?? '');
-        streamedRaw += chunk;
+        if (chunk) streamedAny = true;
         emitFiltered(avatarFilter.push(chunk));
       },
     });
+    if (!streamedAny) {
+      // 未触发 onContent 的客户端也经过同一个过滤器，保留完整的校验状态。
+      emitFiltered(avatarFilter.push(String(result.content ?? '')), false);
+    }
     emitFiltered(avatarFilter.end());
 
     let content = streamedClean;
-    if (!streamedAny || !streamedRaw) {
-      // 有些注入的客户端只返回 content、不触发 onContent；此时在结束后统一过滤。
-      const parsed = parseAvatarBlocks(String(result.content ?? ''), avatar);
-      for (const directive of parsed.directives) {
-        directives.push(directive);
-        emit({ type: 'avatar', ...directive });
-      }
-      content = parsed.text;
+    if (avatarPolicy.timeline) {
+      ({ content, directives } = avatarFilter.finalizeTimeline(content, directives));
+      if (!content.trim()) throw new KernelError('语义时间线未提供可用正文或台词', 502);
+      if (!streamedAny || !streamedClean.trim()) emit({ type: 'delta', text: content });
+      for (const directive of directives) emit({ type: 'avatar', ...directive });
     }
     const avatarControl = mergeAvatarControls(directives);
 

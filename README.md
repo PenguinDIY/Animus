@@ -81,7 +81,7 @@ kernel.close();
 | `meta` | 会话 id、模型、本轮召回到的记忆 |
 | `reasoning` | 思维链增量（`reasoning_content`） |
 | `delta` | 正文增量（永远不包含 `<avatar>` 控制块） |
-| `avatar` | 校验后的虚拟形象控制指令（`speech` / `actions`），每个控制块一条 |
+| `avatar` | 校验后的虚拟形象控制指令（`speech` / `actions` / 可选 `segments`），每个有效控制块一条 |
 | `state` | 本轮结束后的内在状态 |
 | `done` | 用量、结束原因、完整正文，以及合并后的 `avatar` |
 | `memory` | 本轮沉淀的记忆与记忆总数 |
@@ -123,6 +123,24 @@ console.log(result.content, result.avatar); // avatar 为 { speech?, actions } �
 - 多个块会按顺序各发一条 `avatar` 事件；`speech` 的字段按“后者覆盖前者”合并，`actions` 拼接、去重后最多保留 4 个。最终结果放在 `done` 事件与 `chat()` 返回值的 `avatar` 字段里，没有有效指令时为 `null`。
 - 格式错误、未闭合或无法解析的块不会产生指令，但同样会从可见文本中移除，原始 JSON 不会泄漏给用户或 TTS。
 - 最终干净正文用于 `delta`、`done.content`、会话存储、状态观察与记忆沉淀；控制指令会作为 `avatar` 元数据记录在存储的助手消息上。
+
+#### 可选的语义时间线
+
+仅当请求携带 `avatar.timeline === true` 时启用。例如向 `POST /api/chat` 发送：
+
+```json
+{"message":"欢迎我回家","avatar":{"timeline":true,"actions":[{"name":"wave","type":"motion"}],"voices":["warm"]}}
+```
+
+模型可以只写控制块，不必在块外重复长句：
+
+```xml
+<avatar>{"segments":[{"text":"欢迎回来！","actions":[{"type":"motion","name":"wave"}]},{"text":"今天怎么样？","voice":"warm","speed":0.95}]}</avatar>
+```
+
+- 按语意划分 1–32 段（多块合计），每段是独立的播放单位，不再按标点后切分。每段必填非空字符串 `text`；可选 `voice`、`speed`、`actions` 沿用上述校验，动作每段独立去重、最多 4 个，跨段可重复。`actions: []` 也可用于仅语音分段。
+- 不含块外正文时，将各段台词依次拼接为正文，在整轮校验后发送一次 `delta`，也用于会话和记忆。有块外正文时仍流式发送正文；忽略空白与标点后若与台词不一致，保留正文、撤销整条时间线。超限时同样不发部分时间线，保留正文或全部台词。段缺少有效文本、控制块损坏时回退块外正文；无法恢复正文时返回错误。
+- 时间线模式下，在整轮校验通过后按块发送 `avatar` 事件，最终以 `done.avatar.segments` 为准。顶层 `speech/actions` 继续独立合并。未开启时不会产生 `segments`，原事件时序不变。
 
 ### 自定义人格
 
@@ -459,7 +477,7 @@ curl -N -X POST http://127.0.0.1:7788/api/chat \
   --data-binary '{"message":"你今天在想什么？"}'
 ```
 
-事件序列：`meta → reasoning* → (delta | avatar)* → state → done → memory? → end`；`avatar` 与 `delta` 会按控制块在回复中出现的位置交错出现；失败时发送 `error`。
+事件序列：`meta → reasoning* → (delta | avatar)* → state → done → memory? → end`；默认 `avatar` 与 `delta` 会按控制块在回复中出现的位置交错出现；失败时发送 `error`。
 
 `/api/chat` 的请求体是 `{ message, sessionId?, avatar? }`。`avatar` 与 `kernel.chat()` 的能力对象相同（见[虚拟形象控制块](#虚拟形象控制块avatar)），例如：
 
@@ -469,14 +487,14 @@ curl -N -X POST http://127.0.0.1:7788/api/chat \
   --data-binary '{"message":"和我打个招呼","avatar":{"actions":[{"name":"smile","type":"expression","description":"开心微笑"}],"voices":["test_voice"]}}'
 ```
 
-- 每个有效控制块会额外发送一条 `event: avatar`，`data` 为 `{ speech?, actions? }`。
-- `done` 事件的 `data` 增加 `avatar` 字段，值为合并后的 `{ speech?, actions }`，没有有效指令时为 `null`。
+- 每个有效控制块会额外发送一条 `event: avatar`，`data` 为 `{ speech?, actions?, segments? }`。
+- `done` 事件的 `data` 增加 `avatar` 字段，值为合并后的 `{ speech?, actions, segments? }`，没有有效指令时为 `null`。
 - `delta` 的 `text` 与 `done.content` 始终是不含控制块的干净正文。
 
 ## 开发与测试
 
 ```bash
-npm test              # 60 项：内核、avatar 控制块、人格预设与能力边界、睡眠、统计、还原、厂商、协议、端到端 SSE
+npm test              # 内核、avatar 控制块、人格预设与能力边界、睡眠、统计、还原、厂商、协议、端到端 SSE
 npm run dev           # 修改后自动重启
 npm run chat          # 终端对话
 npm run example       # 直接用内核，不经 HTTP

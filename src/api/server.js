@@ -397,6 +397,7 @@ export function createApiServer({ kernel, publicDir = null, logger = console, ma
                   sseSend(res, 'avatar', {
                     ...(event.speech ? { speech: event.speech } : {}),
                     ...(event.actions ? { actions: event.actions } : {}),
+                    ...(event.segments ? { segments: event.segments } : {}),
                   });
                   break;
                 case 'state':

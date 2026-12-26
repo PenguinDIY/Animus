@@ -11,6 +11,7 @@ export const AVATAR_OPEN_TAG = '<avatar>';
 export const AVATAR_CLOSE_TAG = '</avatar>';
 export const MAX_AVATAR_ACTIONS = 4;
 
+const MAX_SEGMENTS = 32;
 const AVATAR_ACTION_TYPES = ['expression', 'motion'];
 const AVATAR_SPEED_MIN = 0.5;
 const AVATAR_SPEED_MAX = 2.0;
@@ -68,6 +69,7 @@ export function resolveAvatarPolicy(avatar) {
   if (!isPlainObject(avatar)) return { active: false, actions: null, voices: null };
   return {
     active: true,
+    ...(avatar.timeline === true ? { timeline: true } : {}),
     actions: Array.isArray(avatar.actions) ? normalizeActionCapabilities(avatar.actions) : null,
     voices: Array.isArray(avatar.voices) ? normalizeVoiceCapabilities(avatar.voices) : null,
   };
@@ -86,10 +88,7 @@ function parseRawControl(raw) {
   return raw;
 }
 
-function normalizeWithPolicy(raw, policy) {
-  const data = parseRawControl(raw);
-  if (!isPlainObject(data)) return null;
-
+function normalizeSpeechAndActions(data, policy) {
   let speech;
   if (isPlainObject(data.speech)) {
     const candidate = {};
@@ -137,8 +136,33 @@ function normalizeWithPolicy(raw, policy) {
   const result = {};
   if (speech) result.speech = speech;
   if (actions.length) result.actions = actions;
-  // 没有任何可用的语音或动作字段时，这块不构成控制指令。
-  if (!result.speech && !result.actions) return null;
+  return result;
+}
+
+function normalizeWithPolicy(raw, policy, timeline) {
+  const data = parseRawControl(raw);
+  if (!isPlainObject(data)) {
+    if (timeline) timeline.invalid = true;
+    return null;
+  }
+  const result = normalizeSpeechAndActions(data, policy);
+  if (policy.timeline && 'segments' in data) {
+    const segments = Array.isArray(data.segments) ? data.segments : [];
+    const complete = segments.length > 0
+      && segments.every((item) => isPlainObject(item) && cleanString(item.text));
+    // 保留所有可恢复的台词，不把超过上限的回复截成前 32 段。
+    if (timeline) {
+      if (!complete) timeline.invalid = true;
+      else for (const item of segments) timeline.lines.push(cleanString(item.text));
+    }
+    if (complete && segments.length <= MAX_SEGMENTS) {
+      result.segments = segments.map((item) => {
+        const { speech, actions } = normalizeSpeechAndActions({ speech: item, actions: item.actions }, policy);
+        return actions ? { ...speech, actions } : speech;
+      });
+    }
+  }
+  if (!result.speech && !result.actions && !result.segments) return null;
   return result;
 }
 
@@ -147,8 +171,8 @@ function normalizeWithPolicy(raw, policy) {
  * 归一化为经过能力校验的控制指令。没有任何可用字段或格式非法时返回 null。
  *
  * @param {unknown} raw
- * @param {{ actions?: Array<object|string>, voices?: string[] } | true} [options]
- * @returns {{ speech?: object, actions?: object[] } | null}
+ * @param {{ actions?: Array<object|string>, voices?: string[], timeline?: boolean } | true} [options]
+ * @returns {{ speech?: object, actions?: object[], segments?: object[] } | null}
  */
 export function normalizeAvatarControl(raw, options = {}) {
   return normalizeWithPolicy(raw, resolveAvatarPolicy(options));
@@ -157,14 +181,23 @@ export function normalizeAvatarControl(raw, options = {}) {
 /** 合并多个控制块：speech 按字段“后者覆盖前者”，actions 去重后拼接并最多保留 4 个。 */
 export function mergeAvatarControls(directives = []) {
   const list = Array.isArray(directives) ? directives : [];
-  let seenAny = false;
+  const segments = [];
+  let validTimeline = true;
   let speech = null;
   const actions = [];
   const seen = new Set();
 
   for (const directive of list) {
     if (!isPlainObject(directive)) continue;
-    seenAny = true;
+    if ('segments' in directive) {
+      const items = directive.segments;
+      if (!Array.isArray(items) || !items.length || segments.length + items.length > MAX_SEGMENTS
+          || !items.every((item) => isPlainObject(item) && cleanString(item.text))) {
+        validTimeline = false;
+      } else if (validTimeline) {
+        segments.push(...items);
+      }
+    }
 
     if (isPlainObject(directive.speech)) {
       speech = { ...(speech || {}), ...directive.speech };
@@ -185,9 +218,10 @@ export function mergeAvatarControls(directives = []) {
     }
   }
 
-  if (!seenAny) return null;
   const merged = {};
+  if (validTimeline && segments.length) merged.segments = segments;
   if (speech && Object.keys(speech).length) merged.speech = speech;
+  if (!merged.speech && !actions.length && !merged.segments) return null;
   merged.actions = actions;
   return merged;
 }
@@ -216,6 +250,7 @@ function suffixPrefixLength(buffer, tag) {
 export class AvatarStreamFilter {
   constructor(capabilities = {}) {
     this.policy = resolveAvatarPolicy(capabilities);
+    this.timeline = this.policy.timeline ? { lines: [], invalid: false } : null;
     this.buffer = '';
     this.inBlock = false;
   }
@@ -279,11 +314,12 @@ export class AvatarStreamFilter {
         const rawBlock = this.buffer.slice(0, closeIndex);
         this.buffer = this.buffer.slice(closeIndex + AVATAR_CLOSE_TAG.length);
         this.inBlock = false;
-        const directive = normalizeWithPolicy(rawBlock, this.policy);
+        const directive = normalizeWithPolicy(rawBlock, this.policy, this.timeline);
         if (directive) events.push({ type: 'avatar', ...directive });
         continue;
       }
       if (final) {
+        if (this.timeline) this.timeline.invalid = true;
         // 未闭合的块：整段丢弃，不产生指令，也不把原始 JSON 当正文。
         this.buffer = '';
         this.inBlock = false;
@@ -303,6 +339,28 @@ export class AvatarStreamFilter {
   end() {
     return this._drain(true);
   }
+
+  // 先检查整轮台词再发布各块，避免已发送的片段与最终降级结果冲突。
+  finalizeTimeline(text, directives) {
+    if (!this.timeline) return { content: text, directives };
+    const { lines, invalid } = this.timeline;
+    // 各段已 trim：在拉丁词或其句末标点与下一个拉丁词之间恢复分隔。
+    const spoken = lines.map((line, index) => {
+      const needsSpace = index > 0 && /\p{Script=Latin}[,.!?;:]*$/u.test(lines[index - 1])
+        && /^\p{Script=Latin}/u.test(line);
+      return needsSpace ? ` ${line}` : line;
+    }).join('');
+    const content = text.trim() || invalid ? text : (spoken || mergeAvatarControls(directives)?.speech?.text || '');
+    const comparable = (value) => value.replace(/[\s\p{P}]/gu, '');
+    if (!invalid && lines.length <= MAX_SEGMENTS && comparable(content) === comparable(spoken)) {
+      return { content, directives };
+    }
+    return {
+      content,
+      directives: directives.map(({ segments, ...legacy }) => legacy)
+        .filter((item) => item.actions || item.speech),
+    };
+  }
 }
 
 /** 创建流式过滤器的便捷工厂。 */
@@ -320,10 +378,10 @@ export function parseAvatarBlocks(text, capabilities = {}) {
   const filter = new AvatarStreamFilter(capabilities);
   const first = filter.push(String(text ?? ''));
   const last = filter.end();
-  return {
-    text: first.text + last.text,
-    directives: [...first.directives, ...last.directives],
-  };
+  const { content, directives } = filter.finalizeTimeline(
+    first.text + last.text, [...first.directives, ...last.directives],
+  );
+  return { text: content, directives };
 }
 
 /** 只取移除控制块后的可见正文。 */
@@ -339,7 +397,16 @@ function formatActionCapability(action) {
 
 /** 构建运行时 avatar 提示词（不进入稳定 system prompt，以保护前缀缓存）。 */
 export function buildAvatarPrompt(capabilities = {}, policy = resolveAvatarPolicy(capabilities)) {
-  const lines = [
+  const lines = policy.timeline ? [
+    '## 虚拟形象语义时间线（<avatar> 块）',
+    '请用一个 <avatar> 块内的 JSON 对象回复。segments 按语意、语气或动作变化分段，不要机械地按标点切分。',
+    `- 全部回复共 1 至 ${MAX_SEGMENTS} 段，单句可只用 1 段。每段是完整播放单位，段内不会再切分。`,
+    '- 各段 text 必须为非空自然语言字符串，依次拼接即完整可见正文，保留标点，不要漏句或重复。无需在块外重写正文；若有块外正文，必须与台词一致。',
+    '- 选择自然换气处断句，首段不宜过长。同一人物默认保持音色不变，语速仅小幅自然变化；按需要安排动作，不必每个短句都加动作。',
+    '- 格式：<avatar>{"segments":[{"text":"你来啦！","speed":1.1},{"text":"今天过得怎么样？"}]}</avatar>',
+    '- 每段可选 voice（音色名）、speed（0.5 到 2.0 的数字）、actions（数组）。没有动作或音色可用时也请照常生成 segments。',
+    `- 每段最多 ${MAX_AVATAR_ACTIONS} 个动作，格式为 {"type":"expression","name":"动作名"}，type 也可为 motion。段内去重，不同段可重复。`,
+  ] : [
     '## 虚拟形象控制（<avatar> 块）',
     '你可以（但不是必须）在正常回复中插入一个或多个 `<avatar>...</avatar>` 控制块，用来控制虚拟形象的动作与语音。',
     '- 控制块对用户是隐藏的：用户看不到块内的内容，TTS 也不会朗读它；只有块外的文字会展示给用户。',
@@ -367,6 +434,6 @@ export function buildAvatarPrompt(capabilities = {}, policy = resolveAvatarPolic
     lines.push(`- 可用音色：${policy.voices.map((voice) => `\`${voice}\``).join('、')}`);
   }
 
-  lines.push('- 你可以完全省略控制块，只在确实需要语音或动作时才输出；不要把控制块本身的内容复述给用户。');
+  if (!policy.timeline) lines.push('- 你可以完全省略控制块，只在确实需要语音或动作时才输出；不要把控制块本身的内容复述给用户。');
   return lines.join('\n');
 }

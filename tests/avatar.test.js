@@ -508,3 +508,64 @@ test('kernel.chat 对未闭合块不泄漏原始 JSON，也不生成 avatar 或�
   assert.equal(session.messages.at(-1).avatar, undefined);
   kernel.close();
 });
+
+const timeline = { timeline: true, voices: ['warm'], actions: [{ type: 'motion', name: 'wave' }] };
+const timelineBlock = (segments) => `<avatar>${JSON.stringify({ segments })}</avatar>`;
+
+test('时间线严格按需启用，逐段过滤能力与去重，不切分段内标点', () => {
+  const wave = timeline.actions[0];
+  const raw = { segments: [
+    { text: ' 你好。欢迎！ ', voice: 'warm', speed: 3, actions: [wave, wave, { ...wave, type: 'expression' }] },
+    { text: '再见。', voice: 'unknown', speed: 'slow', actions: [wave] },
+  ] };
+  for (const legacy of [true, {}, { timeline: 'true' }, { timeline: false }]) {
+    assert.equal(normalizeAvatarControl(raw, legacy), null);
+    assert.doesNotMatch(buildAvatarPrompt(legacy), /segments/);
+  }
+  assert.deepEqual(normalizeAvatarControl(raw, timeline), { segments: [
+    { text: '你好。欢迎！', voice: 'warm', speed: 2, actions: [wave] },
+    { text: '再见。', actions: [wave] },
+  ] });
+  const audioOnly = { timeline: true, actions: [], voices: [] };
+  assert.match(buildAvatarPrompt(audioOnly), /照常生成 segments/);
+  assert.deepEqual(normalizeAvatarControl({ segments: [raw.segments[1]] }, audioOnly), { segments: [{ text: '再见。' }] });
+});
+
+test('时间线允许标点差异，缺句、坏段及超限时丢弃整条计划，保留全文和旧控制', () => {
+  const english = timelineBlock([{ text: 'Hello, ' }, { text: 'world! Good' }, { text: 'morning.' }]);
+  assert.equal(parseAvatarBlocks(english, timeline).text, 'Hello, world! Good morning.');
+  const line = { text: '你好。' };
+  const raw = timelineBlock([line]);
+  assert.equal(parseAvatarBlocks('你 好！' + raw, timeline).directives.length, 1);
+  const legacy = '<avatar>{"speech":{"speed":1}}</avatar>';
+  for (const extra of ['', timelineBlock([{ text: ' ' }]), timelineBlock([{ text: 42 }]), '<avatar>{bad}</avatar>']) {
+    const text = extra ? '你好。' : '你好。下一句。';
+    assert.deepEqual(parseAvatarBlocks(text + raw + extra + legacy, timeline), {
+      text, directives: [{ speech: { speed: 1 } }],
+    });
+  }
+  const full = Array(32).fill(line);
+  assert.equal(mergeAvatarControls([{ segments: full }]).segments.length, 32);
+  assert.equal(mergeAvatarControls([{ segments: full }, { segments: [line] }]), null);
+  for (const block of [timelineBlock([...full, line]), timelineBlock(full) + raw]) {
+    assert.deepEqual(parseAvatarBlocks(block, timeline), { text: line.text.repeat(33), directives: [] });
+  }
+});
+
+test('仅返回 content 的模型恢复台词；缺句不发布部分时间线，正文不可恢复时显式报错', async (t) => {
+  const llm = new AvatarLLM(timelineBlock([{ text: '你好。' }]), { emit: false });
+  const kernel = createKernel({ dataDir: tempDir(), llmClient: llm, reflection: false });
+  t.after(() => kernel.close());
+  const events = [];
+  const chat = () => kernel.chat({ message: '测试', avatar: timeline, onEvent: (event) => events.push(event) });
+  const reply = await chat();
+  assert.equal(reply.content, '你好。');
+  assert.deepEqual(reply.avatar.segments, [{ text: '你好。' }]);
+  assert.equal(events.find((event) => event.type === 'delta').text, reply.content);
+  llm.raw = '你好。还有一句。' + llm.raw;
+  events.length = 0;
+  assert.equal((await chat()).avatar, null);
+  assert.ok(!events.some((event) => event.type === 'avatar'));
+  llm.raw = timelineBlock([{ text: '不能只读半句' }, {}]);
+  await assert.rejects(chat(), /未提供可用正文/);
+});

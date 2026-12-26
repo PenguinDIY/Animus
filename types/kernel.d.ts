@@ -117,6 +117,8 @@ export interface AvatarActionCapability {
 
 /** 调用方通过 kernel.chat({ avatar }) / POST /api/chat 的 avatar 字段传入。 */
 export interface AvatarCapabilities {
+  /** 仅 true 开启语义时间线。 */
+  timeline?: boolean;
   /** 提供该数组时只允许其中的动作；不提供则不限制动作名。可含 { name, type, description } 或纯字符串。 */
   actions?: Array<AvatarActionCapability | string>;
   /** 提供该数组时只允许其中的音色；不提供则不限制音色名。 */
@@ -137,20 +139,28 @@ export interface AvatarAction {
   name: string;
 }
 
-/** 单个 <avatar> 块归一化后的控制指令。没有可用的 speech / actions 字段时不会产生指令。 */
+export interface AvatarSegment extends AvatarSpeech {
+  text: string;
+  actions?: AvatarAction[];
+}
+
+/** 单个 <avatar> 块归一化后的控制指令。 */
 export interface AvatarControl {
+  segments?: AvatarSegment[];
   speech?: AvatarSpeech;
   actions?: AvatarAction[];
 }
 
 /** 多个控制块合并后的最终指令；actions 始终存在（最多 4 个，已去重）。 */
 export interface AvatarDirective {
+  segments?: AvatarSegment[];
   speech?: AvatarSpeech;
   actions: AvatarAction[];
 }
 
 /** avatar 能力解析后的内部策略（供 buildAvatarPrompt / 过滤器使用）。 */
 export interface AvatarPolicy {
+  timeline?: boolean;
   active: boolean;
   /** null 表示未限制；空数组表示一个都不允许 */
   actions: Array<{ name: string; type: string | null; description: string }> | null;
@@ -758,6 +768,7 @@ export declare class AvatarStreamFilter {
   constructor(capabilities?: AvatarCapabilities | true | null);
   push(chunk: string): AvatarFilterResult;
   end(): AvatarFilterResult;
+  finalizeTimeline(text: string, directives: AvatarControl[]): { content: string; directives: AvatarControl[] };
 }
 
 export declare function createAvatarStreamFilter(
