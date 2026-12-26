@@ -68,7 +68,7 @@ export function configFromEnv(env = process.env) {
     },
     server: {
       host: env.ANIMUS_HOST || '127.0.0.1',
-      port: num(env.ANIMUS_PORT, 7788),
+      port: num(env.ANIMUS_PORT, 50040),
     },
     publicDir: path.join(rootDir, 'public'),
     rootDir,

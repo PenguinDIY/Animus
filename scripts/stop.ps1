@@ -11,7 +11,7 @@ function Get-AnimusProcesses {
 $targets = @(Get-AnimusProcesses)
 
 # Also include the node process currently holding the port, if it is ours.
-$listener = Get-NetTCPConnection -LocalPort 7788 -State Listen -ErrorAction SilentlyContinue |
+$listener = Get-NetTCPConnection -LocalPort 50040 -State Listen -ErrorAction SilentlyContinue |
   Select-Object -First 1
 if ($listener) {
   $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)" -ErrorAction SilentlyContinue
@@ -24,7 +24,7 @@ $targets = @($targets | Sort-Object ProcessId -Unique)
 
 if (-not $targets.Count) {
   Write-Host ""
-  Write-Host " [Animus] Nothing is running on port 7788."
+  Write-Host " [Animus] Nothing is running on port 50040."
   Write-Host ""
   exit 0
 }

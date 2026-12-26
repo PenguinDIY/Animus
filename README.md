@@ -286,7 +286,7 @@ result.warning;     // 模型整理或写文件失败时的提示
 ![还原确认](docs/restore.png)
 
 ```bash
-curl -X POST http://127.0.0.1:7788/api/restore \
+curl -X POST http://127.0.0.1:50040/api/restore \
   -H "Content-Type: application/json" \
   --data-binary '{"confirm":"CLEAR"}'
 ```
@@ -335,7 +335,7 @@ curl -X POST http://127.0.0.1:7788/api/restore \
 旧消息如果没有计时数据，会显示 `—`；从这一版开始的新回复都会记录。
 
 ```bash
-curl http://127.0.0.1:7788/api/stats
+curl http://127.0.0.1:50040/api/stats
 ```
 
 想要准确的比例，在 **设置 → 模型** 里给对应模型填上真实的上下文窗口即可。
@@ -344,7 +344,7 @@ curl http://127.0.0.1:7788/api/stats
 
 要求：**Node.js ≥ 20**（零运行时依赖，不需要 `npm install`）。
 
-**Windows 可以直接双击 [`启动 Animus.cmd`](<启动 Animus.cmd>)**：自动查找 Node（包括 DSH 自带的运行时）、检查 `.env`、启动服务并打开 <http://127.0.0.1:7788>。首次使用若缺少密钥，会打开 `.env` 让你填写。
+**Windows 可以直接双击 [`启动 Animus.cmd`](<启动 Animus.cmd>)**：自动查找 Node（包括 DSH 自带的运行时）、检查 `.env`、启动服务并打开 <http://127.0.0.1:50040>。首次使用若缺少密钥，会打开 `.env` 让你填写。
 
 如果端口上已经有服务在运行，启动器会提示「已运行」并**停住窗口**，只打开页面，不会悄悄启动第二个实例；这时双击 [`停止 Animus.cmd`](<停止 Animus.cmd>) 可以关闭它。停止脚本会找出所有从本仓库启动的 `node.exe`（并校验端口占用者），确认后结束进程。
 
@@ -356,7 +356,7 @@ cd Animus
 
 cp .env.example .env      # 填入 LLM_API_KEY
 npm run verify            # 一次真实调用，确认链路
-npm start                 # 打开 http://127.0.0.1:7788
+npm start                 # 打开 http://127.0.0.1:50040
 ```
 
 Windows 也可以运行 `./scripts/start.ps1`。
@@ -369,7 +369,7 @@ Windows 也可以运行 `./scripts/start.ps1`。
 LLM_BASE_URL=https://api.commandcode.ai/provider/v1
 LLM_MODEL=deepseek/deepseek-v4.1-flash
 LLM_API_KEY=sk-...
-ANIMUS_PORT=7788
+ANIMUS_PORT=50040
 ```
 
 任何 OpenAI 兼容服务都可以直接填入种子，或启动后在面板里添加：
@@ -472,7 +472,7 @@ Animus/
 | `POST` | `/api/chat` | 对话，`text/event-stream`；body 可带 `avatar` 能力对象 |
 
 ```bash
-curl -N -X POST http://127.0.0.1:7788/api/chat \
+curl -N -X POST http://127.0.0.1:50040/api/chat \
   -H "Content-Type: application/json" \
   --data-binary '{"message":"你今天在想什么？"}'
 ```
@@ -482,7 +482,7 @@ curl -N -X POST http://127.0.0.1:7788/api/chat \
 `/api/chat` 的请求体是 `{ message, sessionId?, avatar? }`。`avatar` 与 `kernel.chat()` 的能力对象相同（见[虚拟形象控制块](#虚拟形象控制块avatar)），例如：
 
 ```bash
-curl -N -X POST http://127.0.0.1:7788/api/chat \
+curl -N -X POST http://127.0.0.1:50040/api/chat \
   -H "Content-Type: application/json" \
   --data-binary '{"message":"和我打个招呼","avatar":{"actions":[{"name":"smile","type":"expression","description":"开心微笑"}],"voices":["test_voice"]}}'
 ```

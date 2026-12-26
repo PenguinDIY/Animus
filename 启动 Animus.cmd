@@ -55,14 +55,14 @@ if errorlevel 1 (
 )
 
 rem If the server is already listening, just open the UI.
-netstat -ano | findstr /r /c:":7788 .*LISTENING" >nul
+netstat -ano | findstr /r /c:":50040 .*LISTENING" >nul
 if not errorlevel 1 (
   echo.
-  echo  [Animus] Already running at http://127.0.0.1:7788
+  echo  [Animus] Already running at http://127.0.0.1:50040
   echo  [Animus] It was started by an earlier window and this window will NOT stop it.
   echo  [Animus] To stop it, double-click "Stop Animus.cmd".
   echo.
-  if not defined ANIMUS_NO_BROWSER start "" "http://127.0.0.1:7788"
+  if not defined ANIMUS_NO_BROWSER start "" "http://127.0.0.1:50040"
   if not defined ANIMUS_NO_PAUSE pause
   exit /b 0
 )
@@ -70,10 +70,10 @@ if not errorlevel 1 (
 echo.
 echo  [Animus] Waking up...
 for /f "delims=" %%V in ('"%NODE_EXE%" --version') do echo  [Animus] Node %%V
-echo  [Animus] http://127.0.0.1:7788
+echo  [Animus] http://127.0.0.1:50040
 echo.
 
-if not defined ANIMUS_NO_BROWSER start "" /b powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 2; Start-Process 'http://127.0.0.1:7788'"
+if not defined ANIMUS_NO_BROWSER start "" /b powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 2; Start-Process 'http://127.0.0.1:50040'"
 
 "%NODE_EXE%" "src\server.js"
 set "EXIT_CODE=%ERRORLEVEL%"
